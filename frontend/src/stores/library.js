@@ -1,0 +1,366 @@
+import { defineStore } from "pinia";
+import { Events } from "@wailsio/runtime";
+import { LibraryService, SystemService, TagService } from "@backend/service";
+import { TaskDone, TaskProgress } from "@events";
+
+import { describeError } from "@/utils/error";
+
+// 一次取 300 行。太小会让滚动频繁触发分页，太大则首次渲染变慢。
+const PAGE_SIZE = 300;
+
+// 事件订阅是模块级的：store 可能被重建，但底层监听必须只注册一次。
+let unsubscribers = [];
+
+export const useLibraryStore = defineStore("library", {
+  state: () => ({
+    items: [],
+    total: 0,
+    token: "",
+    keyword: "",
+    sortBy: "fileName",
+    desc: false,
+    formatFilter: "",
+    statusFilter: "",
+    dirtyOnly: false,
+
+    selected: [],
+    activeId: "",
+    detail: null,
+    detailLoading: false,
+
+    stats: { total: 0, probed: 0, dirtyCount: 0, failed: 0 },
+
+    loading: false,
+    loadingMore: false,
+    importing: false,
+    saving: false,
+    probing: false,
+
+    // 任务进度。同一时刻只展示一个任务，因为后端保证同类任务互斥。
+    task: null,
+    error: "",
+    notice: null,
+  }),
+
+  getters: {
+    hasMore: (state) => state.items.length < state.total,
+    isEmpty: (state) => !state.loading && state.items.length === 0,
+    selectedSet: (state) => new Set(state.selected),
+    isDirty: (state) => Boolean(state.detail?.track?.dirty),
+    canWrite: (state) => Boolean(state.detail?.capabilities?.writable),
+    activeTrack: (state) => state.items.find((item) => item.id === state.activeId) || null,
+  },
+
+  actions: {
+    bindEvents() {
+      if (unsubscribers.length > 0) return;
+      unsubscribers.push(
+        Events.On(TaskProgress, (event) => this.onProgress(event?.data ?? event)),
+        Events.On(TaskDone, (event) => this.onDone(event?.data ?? event))
+      );
+    },
+
+    unbindEvents() {
+      unsubscribers.forEach((off) => off());
+      unsubscribers = [];
+    },
+
+    onProgress(p) {
+      if (!p) return;
+      this.task = p;
+      if (p.kind === "probe") this.probing = true;
+    },
+
+    onDone(d) {
+      this.task = null;
+      if (!d) return;
+      if (d.kind === "probe") this.probing = false;
+      if (d.kind === "save" || d.kind === "probe") this.refreshStats();
+    },
+
+    // buildQuery 是唯一的查询构造点，避免各调用处漏字段导致过滤条件"看起来没生效"。
+    buildQuery({ offset = 0, token = "" } = {}) {
+      return {
+        token,
+        offset,
+        limit: PAGE_SIZE,
+        keyword: this.keyword,
+        format: this.formatFilter,
+        status: this.statusFilter,
+        dirty: this.dirtyOnly ? "only" : "",
+        sortBy: this.sortBy,
+        desc: this.desc,
+      };
+    },
+
+    async reload() {
+      this.loading = true;
+      this.error = "";
+      try {
+        // 刷新时必须丢弃旧 token，否则会复用已失效的结果集。
+        const res = await LibraryService.ListTracks(this.buildQuery({ offset: 0, token: "" }));
+        this.items = res?.items ?? [];
+        this.total = res?.total ?? 0;
+        this.token = res?.token ?? "";
+        if (res?.probing) this.probing = true;
+
+        if (this.activeId && !this.items.some((item) => item.id === this.activeId)) {
+          this.activeId = "";
+          this.detail = null;
+        }
+        this.selected = this.selected.filter((id) => this.items.some((item) => item.id === id));
+        await this.refreshStats();
+      } catch (err) {
+        this.error = describeError(err);
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async loadMore() {
+      if (this.loadingMore || this.items.length >= this.total) return;
+      this.loadingMore = true;
+      try {
+        const res = await LibraryService.ListTracks(
+          this.buildQuery({ offset: this.items.length, token: this.token })
+        );
+        // 翻页期间若有保存或探测改变了结果集，可能返回已存在的行，去重后再追加。
+        const seen = new Set(this.items.map((item) => item.id));
+        const fresh = (res?.items ?? []).filter((item) => !seen.has(item.id));
+        this.items = [...this.items, ...fresh];
+        this.total = res?.total ?? this.total;
+      } catch (err) {
+        this.error = describeError(err);
+      } finally {
+        this.loadingMore = false;
+      }
+    },
+
+    async refreshStats() {
+      try {
+        this.stats = await LibraryService.GetStats();
+      } catch {
+        // 统计失败不影响主流程，顶栏数字保持上一次的值即可。
+      }
+    },
+
+    // setKeyword 由输入框防抖后调用，每次都会重建结果集。
+    async setKeyword(value) {
+      if (this.keyword === value) return;
+      this.keyword = value;
+      await this.reload();
+    },
+
+    async setFormatFilter(value) {
+      if (this.formatFilter === value) return;
+      this.formatFilter = value;
+      await this.reload();
+    },
+
+    async toggleDirtyOnly() {
+      this.dirtyOnly = !this.dirtyOnly;
+      await this.reload();
+    },
+
+    async setSort(field) {
+      if (this.sortBy === field) {
+        this.desc = !this.desc;
+      } else {
+        this.sortBy = field;
+        this.desc = false;
+      }
+      // 按时长/码率排序会触发后端全量补探测，这里先把状态摆出来，
+      // 让用户知道"卡一下"是在算数据，而不是界面死了。
+      if (["duration", "bitrate", "sampleRate"].includes(field)) {
+        this.probing = true;
+      }
+      await this.reload();
+    },
+
+    async importFolder() {
+      try {
+        const path = await SystemService.OpenDirectoryDialog();
+        if (!path) return;
+        await this.runImport({ paths: [path], recursive: true });
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    async importFiles() {
+      try {
+        const paths = await SystemService.OpenFilesDialog();
+        if (!paths || paths.length === 0) return;
+        await this.runImport({ paths, recursive: false });
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    async runImport(req) {
+      this.importing = true;
+      this.error = "";
+      this.notice = null;
+      try {
+        const report = await LibraryService.ImportPaths(req);
+        this.notice = {
+          key: "lib.scanDone",
+          params: {
+            added: report?.added ?? 0,
+            skipped: report?.skipped ?? 0,
+            failed: report?.failed ?? 0,
+          },
+        };
+        await this.reload();
+      } catch (err) {
+        this.error = describeError(err);
+      } finally {
+        this.importing = false;
+      }
+    },
+
+    toggleSelect(id) {
+      const i = this.selected.indexOf(id);
+      if (i >= 0) this.selected.splice(i, 1);
+      else this.selected.push(id);
+    },
+
+    selectAllVisible() {
+      const ids = this.items.map((item) => item.id);
+      const all = ids.every((id) => this.selected.includes(id));
+      this.selected = all ? [] : ids;
+    },
+
+    clearSelection() {
+      this.selected = [];
+    },
+
+    async activate(id) {
+      this.activeId = id;
+      await this.openDetail(id);
+    },
+
+    async openDetail(id = this.activeId) {
+      if (!id) {
+        this.detail = null;
+        return;
+      }
+      this.detailLoading = true;
+      try {
+        const detail = await LibraryService.GetTrack(id);
+        this.detail = detail;
+        this.mergeRow(detail?.track);
+        await this.refreshStats();
+      } catch (err) {
+        this.detail = null;
+        this.error = describeError(err);
+      } finally {
+        this.detailLoading = false;
+      }
+    },
+
+    // mergeRow 只更新变化的那一行，避免整页重取造成滚动位置跳动。
+    mergeRow(track) {
+      if (!track) return;
+      const i = this.items.findIndex((item) => item.id === track.id);
+      if (i >= 0) this.items[i] = { ...this.items[i], ...track };
+      if (this.detail && track.id === this.activeId) {
+        this.detail = { ...this.detail, track };
+      }
+    },
+
+    async patchField(field, value) {
+      if (!this.activeId) return;
+      this.error = "";
+      try {
+        const res = await TagService.SetFields([this.activeId], { [field]: value });
+        if (res?.skipped?.length) {
+          this.error = res.skipped[0].reason;
+          return;
+        }
+        const updated = res?.items?.[0];
+        if (updated) {
+          this.mergeRow(updated);
+          if (this.detail) {
+            this.detail = {
+              ...this.detail,
+              tags: { ...this.detail.tags, [field]: value },
+              track: updated,
+            };
+          }
+        }
+        this.stats.dirtyCount = res?.dirtyCount ?? this.stats.dirtyCount;
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    async save() {
+      if (!this.activeId || this.saving) return;
+      this.saving = true;
+      this.error = "";
+      this.notice = null;
+      try {
+        const report = await TagService.SaveTracks([this.activeId], {
+          id3Version: "",
+          // 默认保留修改时间：改标签不该打乱用户按时间排序的曲库。
+          keepMtime: true,
+        });
+        if (report?.failed > 0) {
+          this.error = report.errors?.[0]?.reason || "保存失败";
+        } else {
+          this.notice = { key: "lib.saveDone", params: { ok: report?.ok ?? 1, failed: 0 } };
+        }
+        await this.openDetail(this.activeId);
+      } catch (err) {
+        this.error = describeError(err);
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    async discardChanges() {
+      if (!this.activeId) return;
+      await LibraryService.ReloadTracks([this.activeId]);
+      await this.openDetail(this.activeId);
+    },
+
+    async removeSelected() {
+      if (this.selected.length === 0) return;
+      try {
+        await LibraryService.RemoveTracks([...this.selected]);
+        if (this.selected.includes(this.activeId)) {
+          this.activeId = "";
+          this.detail = null;
+        }
+        this.selected = [];
+        await this.reload();
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    async clearLibrary() {
+      try {
+        await LibraryService.ClearLibrary();
+        this.items = [];
+        this.total = 0;
+        this.token = "";
+        this.selected = [];
+        this.activeId = "";
+        this.detail = null;
+        await this.refreshStats();
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    dismissNotice() {
+      this.notice = null;
+    },
+
+    dismissError() {
+      this.error = "";
+    },
+  },
+});

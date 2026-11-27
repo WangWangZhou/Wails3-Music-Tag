@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=My Product
+Comment=A Wails3-Melotag application
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/wails3-melotag.exe %u
+Terminal=false
+Type=Application
+Icon=wails3-melotag.exe
+Categories=Utility;
+StartupWMClass=wails3-melotag.exe
+
+ 

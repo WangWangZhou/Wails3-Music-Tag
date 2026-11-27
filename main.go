@@ -1,0 +1,124 @@
+package main
+
+import (
+	"embed"
+	"log/slog"
+	"os"
+	"path/filepath"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/library"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/task"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/platform"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/service"
+)
+
+// 前端构建产物由 Go 的 embed 打进二进制。该指令无法引用上级目录，
+// 因此 main.go 必须留在项目根目录，其余 Go 代码统一放在 backend 下。
+//
+//go:embed all:frontend/dist
+var assets embed.FS
+
+func init() {
+	// 注册强类型事件，绑定生成器会据此为前端生成带类型的监听接口。
+	application.RegisterEvent[model.AppInfo]("app:ready")
+	application.RegisterEvent[model.TaskProgress]("task:progress")
+	application.RegisterEvent[model.TaskDone]("task:done")
+	application.RegisterEvent[model.LibraryStats]("library:changed")
+}
+
+func main() {
+	paths, err := platform.ResolvePaths()
+	if err != nil {
+		panic("无法解析应用目录: " + err.Error())
+	}
+	if err := paths.Ensure(); err != nil {
+		panic("无法创建应用目录: " + err.Error())
+	}
+
+	logger, closeLog, err := platform.NewLogger(filepath.Join(paths.Log, "melotag.log"))
+	if err != nil {
+		// 日志文件不可写时不阻断启动，退回标准输出便于定位问题。
+		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	} else {
+		defer func() { _ = closeLog() }()
+	}
+
+	logger.Info("应用启动", "version", model.Version, "data", paths.Data)
+
+	// app 在 application.New 之后才有值。任务的进度回调必须能在
+	// app 创建前注册，所以用闭包捕获这个变量，而不是先建 app 再建服务
+	// （服务的构造顺序被 application.Options 决定，无法反过来）。
+	var app *application.App
+	emit := func(name string, payload any) {
+		if app != nil {
+			app.Event.Emit(name, payload)
+		}
+	}
+
+	tasks := task.NewManager(emit)
+	store := library.NewStore(filepath.Join(paths.Data, "probe-cache.json"), logger)
+
+	appService := service.NewAppService(paths, logger)
+	libraryService := service.NewLibraryService(store, tasks, logger)
+	tagService := service.NewTagService(store, tasks, logger)
+	systemService := service.NewSystemService(func() *application.App { return app })
+
+	app = application.New(application.Options{
+		Name:        platform.ProductName,
+		Description: "跨平台音乐标签编辑器",
+		Services: []application.Service{
+			application.NewService(appService),
+			application.NewService(libraryService),
+			application.NewService(tagService),
+			application.NewService(systemService),
+		},
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+	})
+
+	app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:     platform.ProductName,
+		Width:     1360,
+		Height:    820,
+		MinWidth:  1024,
+		MinHeight: 640,
+		// 浅色背景，避免 WebView 首帧前出现深色闪烁。
+		BackgroundColour: application.NewRGB(246, 247, 249),
+		URL:              "/",
+	})
+
+	// 窗口就绪后再广播，保证前端订阅时不会漏掉事件。
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		info, err := appService.GetAppInfo()
+		if err != nil {
+			logger.Error("读取应用信息失败", "error", err)
+			return
+		}
+		app.Event.Emit("app:ready", info)
+		logger.Info("窗口就绪", "version", info.Version, "platform", info.Platform)
+	})
+
+	runErr := app.Run()
+
+	// 退出前取消所有任务并落盘缓存，避免后台 goroutine 与半写的缓存文件。
+	tasks.CancelAll()
+	if err := store.Close(); err != nil {
+		logger.Warn("属性缓存落盘失败", "error", err)
+	}
+
+	if runErr != nil {
+		logger.Error("应用异常退出", "error", runErr)
+		_ = closeLog()
+		os.Exit(1)
+	}
+
+	logger.Info("应用关闭")
+}

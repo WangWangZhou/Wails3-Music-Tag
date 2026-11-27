@@ -1,0 +1,66 @@
+package service
+
+import (
+	"runtime"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
+)
+
+// SystemService 封装平台能力。
+// 平台差异只允许出现在这里和 backend/platform，业务层不得出现 if 平台 分支。
+type SystemService struct {
+	// getApp 而不是保存 *application.App：服务必须先于 app 构造
+	// （app 的 Options 里要列出服务），用取值函数可以避开循环依赖，
+	// 也避免把一个内部 setter 暴露成前端可调用的方法。
+	getApp func() *application.App
+}
+
+func NewSystemService(getApp func() *application.App) *SystemService {
+	return &SystemService{getApp: getApp}
+}
+
+// 音频扩展名过滤器。Wails 会把 ";" 分隔的模式翻译成各平台原生写法。
+const audioPattern = "*.mp3;*.flac;*.m4a;*.mp4;*.wav;*.aiff;*.aif;*.ogg;*.opus;*.ape;*.wma;*.aac"
+
+// OpenFilesDialog 让用户选择音频文件。
+// Android 上 Wails 会把文件复制到缓存目录再返回缓存路径，这是平台行为，不是缺陷。
+func (s *SystemService) OpenFilesDialog() ([]string, error) {
+	app := s.getApp()
+	if app == nil {
+		return nil, model.NewError(model.CodeInternal, "", "应用尚未初始化")
+	}
+	paths, err := app.Dialog.OpenFile().
+		SetTitle("选择音频文件").
+		CanChooseFiles(true).
+		CanChooseDirectories(false).
+		AddFilter("音频文件", audioPattern).
+		PromptForMultipleSelection()
+	if err != nil {
+		return nil, model.WrapError(model.CodeInternal, "", "打开文件对话框失败", err)
+	}
+	return paths, nil
+}
+
+// OpenDirectoryDialog 选择文件夹并递归导入。
+// Android 不提供目录选择，直接返回不支持 —— 前端应隐藏入口而不是弹窗后报错。
+func (s *SystemService) OpenDirectoryDialog() (string, error) {
+	if runtime.GOOS == "android" {
+		return "", model.NewError(model.CodeUnsupported, "", "移动端不支持选择文件夹").
+			WithHint("请改用“添加文件”，或通过系统分享把音乐发送到本应用")
+	}
+	app := s.getApp()
+	if app == nil {
+		return "", model.NewError(model.CodeInternal, "", "应用尚未初始化")
+	}
+	path, err := app.Dialog.OpenFile().
+		SetTitle("选择音乐文件夹").
+		CanChooseFiles(false).
+		CanChooseDirectories(true).
+		PromptForSingleSelection()
+	if err != nil {
+		return "", model.WrapError(model.CodeInternal, "", "打开文件夹对话框失败", err)
+	}
+	return path, nil
+}

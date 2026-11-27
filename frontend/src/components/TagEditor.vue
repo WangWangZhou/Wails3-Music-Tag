@@ -1,0 +1,434 @@
+<script setup>
+import { computed, reactive, watch } from "vue";
+import { useI18n } from "vue-i18n";
+
+const props = defineProps({
+  detail: { type: Object, default: null },
+  loading: { type: Boolean, default: false },
+  saving: { type: Boolean, default: false },
+});
+
+const emit = defineEmits(["patch", "save", "discard"]);
+const { t } = useI18n();
+
+const form = reactive({
+  title: "",
+  artist: "",
+  album: "",
+  albumArtist: "",
+  composer: "",
+  genre: "",
+  comment: "",
+  year: 0,
+  trackNumber: 0,
+  trackTotal: 0,
+  discNumber: 0,
+  discTotal: 0,
+});
+
+// 只在切换文件或磁盘内容变化时回填表单。
+// 每次 patch 之后 detail 会被整体替换，如果无条件覆盖表单，
+// 用户正在输入的那一格会被改写，光标随之跳走。
+watch(
+  () => props.detail,
+  (detail) => {
+    if (!detail?.tags) return;
+    Object.assign(form, detail.tags);
+  },
+  { immediate: true, deep: false }
+);
+
+const track = computed(() => props.detail?.track ?? null);
+const caps = computed(() => props.detail?.capabilities ?? { writable: false });
+const pictures = computed(() => props.detail?.pictures ?? []);
+const warnings = computed(() => props.detail?.warnings ?? []);
+const dirty = computed(() => Boolean(track.value?.dirty));
+
+function onText(field, event) {
+  emit("patch", field, event.target.value);
+}
+
+function onNumber(field, event) {
+  const n = Number.parseInt(event.target.value, 10);
+  emit("patch", field, Number.isFinite(n) && n > 0 ? n : 0);
+}
+
+function formatSize(bytes) {
+  if (!bytes) return "—";
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+</script>
+
+<template>
+  <aside class="editor">
+    <header class="head">
+      <div class="head-text">
+        <h2 class="title">{{ t("lib.editor") }}</h2>
+        <p v-if="track" class="subtitle" :title="track.path">{{ track.fileName }}</p>
+        <p v-else class="subtitle muted">{{ t("lib.editorEmpty") }}</p>
+      </div>
+      <div v-if="track" class="head-actions">
+        <button
+          class="button button-small"
+          :disabled="!dirty || saving"
+          @click="emit('discard')"
+        >
+          {{ t("lib.discard") }}
+        </button>
+        <button
+          class="button button-small button-primary"
+          :disabled="!dirty || saving || !caps.writable"
+          @click="emit('save')"
+        >
+          {{ saving ? t("lib.saving") : t("lib.save") }}
+        </button>
+      </div>
+    </header>
+
+    <div v-if="!track && !loading" class="placeholder">
+      <div class="placeholder-mark">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M19 6v12.5a3.5 3.5 0 1 1-3-3.4V6l8-1.6V15" />
+          <circle cx="12" cy="21" r="3.4" />
+        </svg>
+      </div>
+      <p>{{ t("lib.editorEmpty") }}</p>
+    </div>
+
+    <div v-else-if="loading" class="placeholder">
+      <p class="muted">{{ t("footer.busy") }}…</p>
+    </div>
+
+    <div v-else class="form">
+      <div v-if="!caps.writable" class="readonly-note">
+        <strong>{{ t("lib.readonly") }}</strong>
+        <span>{{ caps.reason }}</span>
+      </div>
+
+      <label class="field">
+        <span class="label">{{ t("lib.colTitle") }}</span>
+        <input class="input" :value="form.title" @change="onText('title', $event)" />
+      </label>
+
+      <div class="row">
+        <label class="field">
+          <span class="label">{{ t("lib.colArtist") }}</span>
+          <input class="input" :value="form.artist" @change="onText('artist', $event)" />
+        </label>
+        <label class="field">
+          <span class="label">{{ t("lib.albumArtist") }}</span>
+          <input class="input" :value="form.albumArtist" @change="onText('albumArtist', $event)" />
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="label">{{ t("lib.album") }}</span>
+        <input class="input" :value="form.album" @change="onText('album', $event)" />
+      </label>
+
+      <div class="row">
+        <label class="field">
+          <span class="label">{{ t("lib.composer") }}</span>
+          <input class="input" :value="form.composer" @change="onText('composer', $event)" />
+        </label>
+        <label class="field">
+          <span class="label">{{ t("lib.genre") }}</span>
+          <input class="input" :value="form.genre" @change="onText('genre', $event)" />
+        </label>
+      </div>
+
+      <div class="row row-num">
+        <label class="field">
+          <span class="label">{{ t("lib.year") }}</span>
+          <input class="input mono" type="number" :value="form.year" @change="onNumber('year', $event)" />
+        </label>
+        <label class="field">
+          <span class="label">{{ t("lib.track") }}</span>
+          <div class="pair">
+            <input class="input mono" type="number" :value="form.trackNumber" @change="onNumber('trackNumber', $event)" />
+            <span class="slash">/</span>
+            <input class="input mono" type="number" :value="form.trackTotal" @change="onNumber('trackTotal', $event)" />
+          </div>
+        </label>
+        <label class="field">
+          <span class="label">{{ t("lib.disc") }}</span>
+          <div class="pair">
+            <input class="input mono" type="number" :value="form.discNumber" @change="onNumber('discNumber', $event)" />
+            <span class="slash">/</span>
+            <input class="input mono" type="number" :value="form.discTotal" @change="onNumber('discTotal', $event)" />
+          </div>
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="label">{{ t("lib.comment") }}</span>
+        <textarea class="input textarea" rows="3" :value="form.comment" @change="onText('comment', $event)"></textarea>
+      </label>
+
+      <section class="info">
+        <div class="info-row">
+          <span class="info-label">{{ t("lib.format") }}</span>
+          <span class="mono">{{ track.format }}<template v-if="caps.id3Version"> · ID3v{{ caps.id3Version }}</template></span>
+        </div>
+        <div class="info-row">
+          <span class="info-label">{{ t("lib.size") }}</span>
+          <span class="mono">{{ formatSize(track.size) }}</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label">{{ t("lib.colDuration") }}</span>
+          <span class="mono">
+            {{ track.props?.probed ? `${track.props.duration.toFixed(1)}s` : t("lib.statusUnread") }}
+          </span>
+        </div>
+        <div class="info-row">
+          <span class="info-label">{{ t("lib.cover") }}</span>
+          <span v-if="pictures.length" class="mono">
+            {{ pictures[0].width }}×{{ pictures[0].height }} · {{ pictures[0].mime }}
+          </span>
+          <span v-else class="muted">{{ t("lib.coverNone") }}</span>
+        </div>
+        <div class="info-row info-path">
+          <span class="info-label">{{ t("lib.path") }}</span>
+          <span class="mono path" :title="track.path">{{ track.path }}</span>
+        </div>
+      </section>
+
+      <div v-if="warnings.length" class="warnings">
+        <p class="warn-title">{{ t("lib.warnings") }}</p>
+        <p v-for="(w, i) in warnings" :key="i" class="warn-item">{{ w }}</p>
+      </div>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-2);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.placeholder-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.placeholder-mark svg {
+  width: 24px;
+  height: 24px;
+}
+
+.form {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.label {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.input {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.row-num {
+  grid-template-columns: 72px 1fr 1fr;
+}
+
+.pair {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.slash {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.info {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.info-row {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 8px;
+  font-size: 12px;
+  align-items: baseline;
+}
+
+.info-label {
+  color: var(--text-3);
+}
+
+.info-path .path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mono {
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 12px;
+}
+
+.muted {
+  color: var(--text-3);
+}
+
+.readonly-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(209, 67, 67, 0.07);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.warnings {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(214, 150, 0, 0.08);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.warn-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+.warn-item {
+  margin: 0;
+}
+
+.button {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.button-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+</style>
