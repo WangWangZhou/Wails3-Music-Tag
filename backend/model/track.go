@@ -99,8 +99,14 @@ type Capabilities struct {
 }
 
 // TrackDetail 是编辑面板的完整数据。
+//
+// Track 必须是命名字段而不是匿名嵌入：匿名嵌入在 Go 里会提升字段
+// （detail.Path 可用），但 JSON 会把所有 Track 字段平铺到顶层。
+// 前端统一按 detail.track 读取，平铺会让编辑面板永远拿不到曲目，
+// 表现为"点了歌但右侧一直显示占位"。命名字段同时保留
+// detail.Track.Path 的 Go 写法，现有后端代码无需改动。
 type TrackDetail struct {
-	Track
+	Track        Track        `json:"track"`
 	Tags         TagFields    `json:"tags"`
 	Pictures     []CoverInfo  `json:"pictures"`
 	Capabilities Capabilities `json:"capabilities"`

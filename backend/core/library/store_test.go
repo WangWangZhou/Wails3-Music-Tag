@@ -121,7 +121,7 @@ func TestPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取详情失败: %v", err)
 	}
-	if !detail.TagsRead {
+	if !detail.Track.TagsRead {
 		t.Error("详情读取后标签应标记为已读取")
 	}
 
@@ -165,7 +165,7 @@ func TestPipeline(t *testing.T) {
 	if removed != 1 {
 		t.Errorf("移除数量不符: %d", removed)
 	}
-	if _, err := os.Stat(reloaded.Path); err != nil {
+	if _, err := os.Stat(reloaded.Track.Path); err != nil {
 		t.Errorf("移除曲目不应删除磁盘文件: %v", err)
 	}
 }

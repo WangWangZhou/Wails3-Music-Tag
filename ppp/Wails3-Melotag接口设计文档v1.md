@@ -118,6 +118,12 @@
 | lyric | LyricInfo | TrackDetail | 歌词摘要 |
 | match | MatchSummary | TrackDetail | 最近匹配来源与状态 |
 
+> 实现期修正：`TrackDetail` 以 `track` 字段**嵌套** `Track`，不把 Track 字段平铺到顶层。
+> 前端统一按 `detail.track.id`、`detail.track.fileName`、`detail.track.dirty` 读取；
+> `tags`、`pictures`、`capabilities`、`warnings` 仍在 `TrackDetail` 顶层。
+> 若把 `Track` 写成匿名嵌入，Go 侧字段提升能编译，但序列化后会平铺，
+> 导致前端 `detail.track` 恒为空、右侧编辑面板一直显示占位。
+
 ### 2.6 状态枚举
 
 | 枚举 | 取值 | 迁移规则 |

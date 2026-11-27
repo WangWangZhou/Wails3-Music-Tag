@@ -161,8 +161,8 @@ func (e *Engine) queryFor(store *library.Store, id string) (provider.Query, stri
 		q.Artist = strings.TrimSpace(d.Tags.Artist)
 		q.Album = strings.TrimSpace(d.Tags.Album)
 		q.TrackNumber = d.Tags.TrackNumber
-		if d.Props.Probed {
-			q.Duration = durationOf(d.Props.Duration)
+		if d.Track.Props.Probed {
+			q.Duration = durationOf(d.Track.Props.Duration)
 		}
 		if t := d.Track.Title; t != "" {
 			display = t
