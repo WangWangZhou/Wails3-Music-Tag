@@ -108,7 +108,7 @@ func (e *Engine) Batch(ctx context.Context, store *library.Store, ids []string, 
 				}
 
 				q, name := e.queryFor(store, id)
-				cands, fails := e.Search(ctx, id, q, opt.Providers, opt.Limit)
+				cands, fails := e.Search(ctx, id, q, model.CapabilityTags, opt.Providers, opt.Limit)
 
 				mu.Lock()
 				for _, f := range fails {

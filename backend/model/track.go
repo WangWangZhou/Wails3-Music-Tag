@@ -62,6 +62,18 @@ type Track struct {
 	Props    AudioProps  `json:"props"`
 	TagsRead bool        `json:"tagsRead"`
 	Dirty    bool        `json:"dirty"`
+
+	// 以下是标签的冗余投影，供"按任意列排序"与表格显示使用。
+	// 标签未读取时全部为空；HasCover/HasLyrics 也只在读取后才有意义。
+	AlbumArtist string `json:"albumArtist"`
+	Composer    string `json:"composer"`
+	Lyricist    string `json:"lyricist"`
+	Genre       string `json:"genre"`
+	Comment     string `json:"comment"`
+	Year        int    `json:"year"`
+	TrackNumber int    `json:"trackNumber"`
+	HasCover    bool   `json:"hasCover"`
+	HasLyrics   bool   `json:"hasLyrics"`
 }
 
 // TagFields 是跨容器的统一标签模型。
@@ -72,6 +84,7 @@ type TagFields struct {
 	Album       string `json:"album"`
 	AlbumArtist string `json:"albumArtist"`
 	Composer    string `json:"composer"`
+	Lyricist    string `json:"lyricist"`
 	Genre       string `json:"genre"`
 	Comment     string `json:"comment"`
 	Year        int    `json:"year"`

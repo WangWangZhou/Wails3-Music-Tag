@@ -245,3 +245,74 @@ func TestNormalizeClampsZeroValues(t *testing.T) {
 		t.Fatalf("历史容量零值未被收敛: %d", s.History.LimitBytes)
 	}
 }
+
+// v1 的"用户没改过"的配置要迁移到新默认（只开前两个源）。
+func TestMigrateUntouchedProviders(t *testing.T) {
+	s := Defaults()
+	s.Version = 1
+	got := Normalize(s)
+	if !got.Providers.Enabled["musicbrainz"] || !got.Providers.Enabled["coverart"] {
+		t.Fatal("迁移后应保留前两个源")
+	}
+	if got.Providers.Enabled["itunes"] || got.Providers.Enabled["lrclib"] {
+		t.Fatal("迁移后其余源应关闭")
+	}
+	if got.Version != CurrentVersion {
+		t.Fatalf("版本未更新: %d", got.Version)
+	}
+}
+
+// 用户自己勾过的源不能被迁移覆盖，否则一次升级就把选择清空了。
+func TestMigrateKeepsUserChoice(t *testing.T) {
+	s := Defaults()
+	s.Version = 1
+	s.Providers.Enabled = map[string]bool{"netease": true, "musicbrainz": true}
+	got := Normalize(s)
+	if !got.Providers.Enabled["netease"] {
+		t.Fatal("用户显式开启的源被迁移覆盖")
+	}
+}
+
+func TestSearchLimitAndCapabilities(t *testing.T) {
+	m, _ := tempManager(t)
+	if _, err := m.Update(map[string]any{"providers": map[string]any{"searchLimit": 999}}); err == nil {
+		t.Fatal("搜索上限越界应被拒绝")
+	}
+	next, err := m.Update(map[string]any{
+		"providers": map[string]any{
+			"searchLimit": 25,
+			"capabilities": map[string]any{
+				"musicbrainz": map[string]any{"tags": false},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("更新失败: %v", err)
+	}
+	if next.Providers.SearchLimit != 25 {
+		t.Fatalf("搜索上限未生效: %d", next.Providers.SearchLimit)
+	}
+	if next.Providers.Capabilities["musicbrainz"]["tags"] {
+		t.Fatal("能力开关未生效")
+	}
+	// 未提到的能力要补默认，不能因为少写一个键就把整个源的能力清空。
+	if !next.Providers.Capabilities["musicbrainz"]["cover"] {
+		t.Fatal("缺失的能力应补默认值")
+	}
+}
+
+func TestColumnLayoutNormalize(t *testing.T) {
+	s := model.Settings{}
+	s.UI.ColumnOrder = []string{"title", "bogus", "title"}
+	s.UI.VisibleColumns = []string{"bogus"}
+	got := Normalize(s)
+	if got.UI.ColumnOrder[0] != "title" || len(got.UI.ColumnOrder) != len(model.ColumnKeys) {
+		t.Fatalf("列顺序异常: %v", got.UI.ColumnOrder)
+	}
+	if len(got.UI.VisibleColumns) == 0 || got.UI.VisibleColumns[0] != "fileName" {
+		t.Fatalf("可见列应回退默认值: %v", got.UI.VisibleColumns)
+	}
+	if got.UI.ColumnWidths["fileName"] <= 0 {
+		t.Fatal("列宽应补齐默认值")
+	}
+}

@@ -112,11 +112,15 @@
 | status | string | Track | 见 2.6 |
 | dirty | bool | Track | 是否有未保存修改 |
 | errorCode | string | Track | 失败时的错误码 |
-| tags | TagFields | TrackDetail | 标签字段 |
+| tags | TagFields | TrackDetail | 标签字段（含 lyricist 作词家） |
+| pictures | CoverInfo[] | TrackDetail | 封面摘要，缩略图另行拉取 |
 | props | AudioProps | TrackDetail | 音频属性 |
-| cover | CoverInfo | TrackDetail | 封面摘要，缩略图另行拉取 |
-| lyric | LyricInfo | TrackDetail | 歌词摘要 |
 | match | MatchSummary | TrackDetail | 最近匹配来源与状态 |
+
+`Track` 上还有一组标签冗余投影（`albumArtist`/`composer`/`lyricist`/`genre`/`year`/
+`trackNumber`/`comment`）与两个存在标记（`hasCover`/`hasLyrics`）。
+它们在标签读取前为空，供"按任意列排序"与可配置列展示使用；
+排序遇到未读行时统一排到末尾，服务层会先发起一次全量标签读取再排序。
 
 > 实现期修正：`TrackDetail` 以 `track` 字段**嵌套** `Track`，不把 Track 字段平铺到顶层。
 > 前端统一按 `detail.track.id`、`detail.track.fileName`、`detail.track.dirty` 读取；
@@ -407,8 +411,19 @@
 | lyric | defaultEncoding, preferSynced, cleanOps[] |
 | cover | resize{enabled,maxBytes,maxWidth,maxHeight,formats[]}, keepOriginal |
 | write | id3Version, keepMtime, backup, retryCount |
-| ui | locale, theme, compactRows, defaultSort{field,asc}, visibleColumns[] |
-| providers | 由 `MatchService.UpdateProviders` 维护，此处只读 |
+| ui | locale, theme, compactRows, defaultSort{field,desc}, columnOrder[], visibleColumns[], columnWidths{} |
+| providers | order[], enabled{}, allowNetwork, timeoutSeconds, concurrency, searchLimit, capabilities{source:{tags,cover,lyrics}}, lastfmApiKey |
+| history | limitBytes, storeCover, storeLyrics, maxSnapshotBytes |
+
+- `columnOrder` 是全部列的顺序，`visibleColumns` 是其中可见的子集，`columnWidths` 是像素宽度；
+  三者都在 `settings.jsonc` 中持久化，隐藏再显示不会改变列的位置。
+- `providers.searchLimit`（1–50，默认 10）是**每个源**单次搜索的候选上限，
+  单曲、媒体与批量搜索统一读取它，不再各自硬编码。
+- `providers.capabilities` 是能力开关。真正生效条件 =
+  `enabled[源] && source 声明该能力 && capabilities[源][能力]`；
+  预览层与应用层都会检查，前端按钮只是这个状态的视图。
+- 默认只启用 `musicbrainz` 与 `coverart`；旧配置若仍是 v1 的原始默认值，
+  升级时自动收敛到新默认，用户改过的选择一律保留。
 
 约定：
 
@@ -480,8 +495,11 @@
 | --- | --- | --- |
 | `match:candidates` | `{trackId, candidates[]}` | 单文件搜索的异步结果 |
 | `library:changed` | `{total, dirty, failed, skipped}` | 顶栏角标与统计刷新 |
-| `settings:changed` | `{groups[]}` | 多窗口或设置页外改动时同步 |
+| `settings:changed` | `Settings` | 设置变更；历史容量上限据此即时重配 |
+| `files:dropped` | `{paths[], dropTarget}` | 操作系统拖放文件到标记了 `data-file-drop-target` 的区域 |
 | `app:update:available` | `{version, notes, url}` | 静默检查结果 |
+
+拖放只是把路径交给 `LibraryService.ImportPaths`，不绕开格式嗅探与快速探测。
 
 ### 12.3 前端到后端
 

@@ -34,6 +34,16 @@ async function toggleNetwork(event) {
   await settings.setNetworkEnabled(event.target.checked);
 }
 
+async function setSearchLimit(event) {
+  const n = Number.parseInt(event.target.value, 10);
+  if (!Number.isFinite(n) || n < 1 || n > 50) return;
+  await settings.setSearchLimit(n);
+}
+
+async function toggleCapability(id, cap, on) {
+  await match.toggleCapability(id, cap, on);
+}
+
 async function toggleProvider(id, event) {
   const enabled = providers.value.filter((p) => p.enabled).map((p) => p.id);
   const next = event.target.checked ? [...new Set([...enabled, id])] : enabled.filter((x) => x !== id);
@@ -155,6 +165,21 @@ async function toggleKeepMtime(event) {
         </label>
       </div>
       <p class="note">{{ t("settings.networkNote") }}</p>
+      <div class="row">
+        <span class="label">{{ t("settings.searchLimit") }}</span>
+        <div class="inline">
+          <input
+            class="input mono"
+            type="number"
+            min="1"
+            max="50"
+            :value="settings.providers.searchLimit ?? 10"
+            @change="setSearchLimit"
+          />
+          <span class="unit">{{ t("settings.searchLimitUnit") }}</span>
+        </div>
+      </div>
+      <p class="note">{{ t("settings.capabilityNote") }}</p>
 
       <ul class="providers">
         <li v-for="(p, index) in providers" :key="p.id" class="provider" :class="{ off: !p.enabled }">
@@ -164,9 +189,17 @@ async function toggleKeepMtime(event) {
           </label>
 
           <span class="caps">
-            <span v-for="cap in p.capabilities" :key="cap" class="cap" :class="cap">
+            <button
+              v-for="cap in p.capabilities"
+              :key="cap"
+              type="button"
+              class="cap"
+              :class="{ on: p.activeCapabilities?.[cap] !== false }"
+              :title="t('settings.capabilityHint')"
+              @click="toggleCapability(p.id, cap, p.activeCapabilities?.[cap] === false)"
+            >
               {{ t(`match.cap.${cap}`) }}
-            </span>
+            </button>
           </span>
 
           <span v-if="p.needsKey" class="key-state" :class="{ ok: p.keyPresent }">
@@ -277,19 +310,35 @@ async function toggleKeepMtime(event) {
         </label>
       </div>
     </section>
+
+    <p class="end-note">{{ t("settings.end") }}</p>
   </div>
 </template>
 
 <style scoped>
 .page {
   height: 100%;
-  overflow: auto;
+  overflow-y: auto;
   padding: 14px 18px 24px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 12px;
   max-width: 880px;
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* IE/旧 Edge */
+}
+
+.page::-webkit-scrollbar {
+  display: none; /* Chrome / Edge / Safari */
+}
+
+.end-note {
+  margin: 4px 0 0;
+  padding-bottom: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-2);
 }
 
 .title {
@@ -447,20 +496,23 @@ async function toggleKeepMtime(event) {
 
 .cap {
   font-size: 10px;
-  padding: 0 5px;
+  padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--border);
+  background: var(--surface-2);
   color: var(--text-3);
+  cursor: pointer;
+  line-height: 1.4;
 }
 
-.cap.cover {
-  color: var(--accent);
-  border-color: var(--accent);
+.cap:hover {
+  border-color: var(--border-strong);
 }
 
-.cap.lyrics {
-  color: var(--ok);
+.cap.on {
+  background: rgba(31, 145, 90, 0.12);
   border-color: var(--ok);
+  color: var(--ok);
 }
 
 .key-state {

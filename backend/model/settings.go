@@ -33,6 +33,13 @@ type ProvidersSettings struct {
 	AllowNetwork   bool            `json:"allowNetwork"`
 	TimeoutSeconds int             `json:"timeoutSeconds"`
 	Concurrency    int             `json:"concurrency"`
+	// SearchLimit 是单次搜索每个源最多返回多少条候选，1–50。
+	// 候选太多时用户要翻很久，太少又容易漏掉正确版本。
+	SearchLimit int `json:"searchLimit"`
+	// Capabilities 是每个源的三类能力开关：tags/cover/lyrics。
+	// 只有"源已启用 && 对应能力已激活"时该能力才真正参与搜索，
+	// 前端按钮只是这个状态的视图，不做最终裁决。
+	Capabilities map[string]map[string]bool `json:"capabilities"`
 	// LastFMAPIKey 由用户自行申请填入；为空时该源自动跳过。
 	LastFMAPIKey string `json:"lastfmApiKey"`
 }
@@ -73,11 +80,15 @@ type SortSetting struct {
 }
 
 type UISettings struct {
-	Locale         string      `json:"locale"`
-	Theme          string      `json:"theme"`
-	CompactRows    bool        `json:"compactRows"`
-	DefaultSort    SortSetting `json:"defaultSort"`
-	VisibleColumns []string    `json:"visibleColumns"`
+	Locale      string      `json:"locale"`
+	Theme       string      `json:"theme"`
+	CompactRows bool        `json:"compactRows"`
+	DefaultSort SortSetting `json:"defaultSort"`
+	// ColumnOrder 是所有列的完整顺序（含隐藏列），VisibleColumns 是其中可见的子集。
+	// 两者分开是为了让用户隐藏一列后再显示时，它仍回到原来的位置。
+	ColumnOrder    []string       `json:"columnOrder"`
+	VisibleColumns []string       `json:"visibleColumns"`
+	ColumnWidths   map[string]int `json:"columnWidths"`
 }
 
 // HistorySettings 是历史快照的容量与内容策略。

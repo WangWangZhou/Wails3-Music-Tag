@@ -37,6 +37,10 @@ type Registry struct {
 	concurrency int
 	apiKeys     map[string]string
 	allowNet    bool
+	// caps 是每种能力的用户开关；nil 项按"全开"处理。
+	caps map[string]map[string]bool
+	// searchLimit 是每个源单次搜索的候选上限。
+	searchLimit int
 }
 
 func NewRegistry() *Registry {
@@ -48,6 +52,8 @@ func NewRegistry() *Registry {
 		concurrency: 3,
 		apiKeys:     map[string]string{},
 		allowNet:    true,
+		caps:        map[string]map[string]bool{},
+		searchLimit: 10,
 	}
 }
 
@@ -92,11 +98,19 @@ func (r *Registry) Configure(ps model.ProvidersSettings) {
 		r.concurrency = 3
 	}
 	r.allowNet = ps.AllowNetwork
+	r.searchLimit = ps.SearchLimit
+	if r.searchLimit < 1 || r.searchLimit > 50 {
+		r.searchLimit = 10
+	}
 	r.order = normalizeOrder(ps.Order)
 	for id, on := range ps.Enabled {
 		r.enabled[id] = on
 	}
 	r.apiKeys["lastfm"] = ps.LastFMAPIKey
+	r.caps = make(map[string]map[string]bool, len(ps.Capabilities))
+	for id, caps := range ps.Capabilities {
+		r.caps[id] = caps
+	}
 
 	// 并发上限变了要换新的信号量：旧信号量容量固定，改不了。
 	for id := range r.providers {
@@ -139,13 +153,73 @@ func (r *Registry) List() []model.ProviderInfo {
 		out = append(out, model.ProviderInfo{
 			ID:           info.ID,
 			Name:         info.Name,
-			Capabilities: info.Capabilities,
-			Enabled:      r.enabled[id],
+			Capabilities:       info.Capabilities,
+			ActiveCapabilities: r.activeCaps(info),
+			Enabled:            r.enabled[id],
 			Order:        idx,
 			NeedsKey:     info.NeedsKey,
 			KeyPresent:   strings.TrimSpace(r.apiKeys[id]) != "",
 			Note:         info.Note,
 		})
+	}
+	return out
+}
+
+// activeCaps 返回某个源对外展示的能力开关状态。
+// 只包含该源实际声明的能力，避免给 LRCLIB 显示一个永远点不动的"封面"按钮。
+func (r *Registry) activeCaps(info Info) map[string]bool {
+	out := make(map[string]bool, len(info.Capabilities))
+	configured := r.caps[info.ID]
+	for _, cap := range info.Capabilities {
+		out[cap] = configured == nil || configured[cap]
+	}
+	return out
+}
+
+// CapabilityEnabled 判断一个源是否启用了指定能力。
+// 未配置过的源按全开处理，这样旧配置文件升级后不会突然全部失效。
+func (r *Registry) CapabilityEnabled(id, cap string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.capabilityEnabledLocked(id, cap)
+}
+
+func (r *Registry) capabilityEnabledLocked(id, cap string) bool {
+	p, ok := r.providers[id]
+	if !ok || !r.enabled[id] {
+		return false
+	}
+	declared := false
+	for _, c := range p.Info().Capabilities {
+		if c == cap {
+			declared = true
+			break
+		}
+	}
+	if !declared {
+		return false
+	}
+	cfg := r.caps[id]
+	return cfg == nil || cfg[cap]
+}
+
+// EnabledFor 返回"已启用且指定能力已激活"的源，按优先级排列。
+// only 非空时再 intersect 一次，供"只搜某几个源"的单次调用使用。
+func (r *Registry) EnabledFor(cap string, only []string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	allow := map[string]bool{}
+	for _, id := range only {
+		allow[id] = true
+	}
+	out := make([]string, 0, len(r.order))
+	for _, id := range r.order {
+		if len(allow) > 0 && !allow[id] {
+			continue
+		}
+		if r.capabilityEnabledLocked(id, cap) {
+			out = append(out, id)
+		}
 	}
 	return out
 }
@@ -184,7 +258,16 @@ func (r *Registry) EnabledIDs(only []string) []string {
 // Search 并发检索所有启用的源，返回合并后的候选与逐源失败原因。
 //
 // 单源失败不中断整体（FR-06-9）：失败的源进 failures，其余结果照常返回。
-func (r *Registry) Search(ctx context.Context, q Query, only []string, limit int) ([]model.MatchCandidate, []model.ProviderFailure) {
+// SearchLimit 返回当前配置的单源候选上限。
+func (r *Registry) SearchLimit() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.searchLimit
+}
+
+// Search 按指定能力检索。cap 决定哪些源参与：
+// 用户关掉某个源的"标签"能力后，它就不会再出现在标签候选里。
+func (r *Registry) Search(ctx context.Context, q Query, cap string, only []string, limit int) ([]model.MatchCandidate, []model.ProviderFailure) {
 	if !r.networkAllowed() {
 		return nil, []model.ProviderFailure{{
 			ProviderID: "network",
@@ -193,12 +276,12 @@ func (r *Registry) Search(ctx context.Context, q Query, only []string, limit int
 		}}
 	}
 
-	ids := r.EnabledIDs(only)
+	ids := r.EnabledFor(cap, only)
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	if limit <= 0 {
-		limit = 15
+		limit = r.searchLimit
 	}
 
 	var (

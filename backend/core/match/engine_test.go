@@ -169,7 +169,7 @@ func TestApplyStagesWithoutWriting(t *testing.T) {
 	})
 	engine := New(reg)
 
-	cands, failures, err := engine.SearchTrack(context.Background(), store, id, nil, 0)
+	cands, failures, err := engine.SearchTrack(context.Background(), store, id, model.CapabilityTags, nil, 0)
 	if err != nil {
 		t.Fatalf("搜索失败: %v", err)
 	}
@@ -249,7 +249,7 @@ func TestFillEmptyKeepsExisting(t *testing.T) {
 	reg.Register(&fakeProvider{title: "在线标题", artist: "在线艺人", lyrics: "[00:02.00]在线歌词"})
 	engine := New(reg)
 
-	cands, _, err := engine.SearchTrack(context.Background(), store, id, nil, 0)
+	cands, _, err := engine.SearchTrack(context.Background(), store, id, model.CapabilityTags, nil, 0)
 	if err != nil {
 		t.Fatalf("搜索失败: %v", err)
 	}

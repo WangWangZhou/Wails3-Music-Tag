@@ -12,7 +12,7 @@ import (
 )
 
 // CurrentVersion 用于将来的配置迁移。
-const CurrentVersion = 1
+const CurrentVersion = 2
 
 // 平台默认容量：桌面按 100GB，Android 按 2GB。
 // 手机存储有限，把桌面的默认值搬过去会直接把设备写满。
@@ -46,11 +46,10 @@ var DomesticProviders = map[string]bool{
 func Defaults() model.Settings {
 	enabled := make(map[string]bool, len(ProviderIDs))
 	for _, id := range ProviderIDs {
-		// 国际源默认开启；国内源默认关闭，由用户显式打开。
-		enabled[id] = !DomesticProviders[id]
+		// 默认只开前两个：MusicBrainz 提供标签，Cover Art Archive 提供封面。
+		// 其余源按需开启，避免首次联网就同时打九个接口。
+		enabled[id] = id == "musicbrainz" || id == "coverart"
 	}
-	// Last.fm 需要用户自己的 API Key，没有 key 时开着也只会多一次失败请求。
-	enabled["lastfm"] = false
 
 	limit := desktopHistoryLimit
 	if runtime.GOOS == "android" {
@@ -70,6 +69,8 @@ func Defaults() model.Settings {
 			AllowNetwork:   true,
 			TimeoutSeconds: 8,
 			Concurrency:    3,
+			SearchLimit:    10,
+			Capabilities:   DefaultCapabilities(),
 			LastFMAPIKey:   "",
 		},
 		Lyrics: model.LyricsSettings{
@@ -94,13 +95,13 @@ func Defaults() model.Settings {
 			RetryCount: 2,
 		},
 		UI: model.UISettings{
-			Locale:      "",
-			Theme:       "system",
-			CompactRows: false,
-			DefaultSort: model.SortSetting{Field: "fileName", Desc: false},
-			VisibleColumns: []string{
-				"title", "artist", "album", "format", "duration", "bitrate", "size", "status",
-			},
+			Locale:         "",
+			Theme:          "system",
+			CompactRows:    false,
+			DefaultSort:    model.SortSetting{Field: "fileName", Desc: false},
+			ColumnOrder:    append([]string(nil), model.ColumnKeys...),
+			VisibleColumns: []string{"fileName", "title", "artist", "album", "format", "duration", "bitrate", "status"},
+			ColumnWidths:   DefaultColumnWidths(),
 		},
 		History: model.HistorySettings{
 			LimitBytes:       limit,
@@ -111,12 +112,76 @@ func Defaults() model.Settings {
 	}
 }
 
+
+// DefaultCapabilities 返回每个源默认激活的能力。
+// 与 provider/default.go 的 Info().Capabilities 保持一致；
+// 这里是设置层的默认值，真正有哪些能力仍由 provider 自己声明。
+func DefaultCapabilities() map[string]map[string]bool {
+	caps := map[string]map[string]bool{
+		"musicbrainz": {"tags": true, "cover": true, "lyrics": false},
+		"coverart":    {"tags": false, "cover": true, "lyrics": false},
+		"itunes":      {"tags": true, "cover": true, "lyrics": false},
+		"lrclib":      {"tags": false, "cover": false, "lyrics": true},
+		"lastfm":      {"tags": true, "cover": false, "lyrics": false},
+		"netease":     {"tags": true, "cover": true, "lyrics": true},
+		"qq":          {"tags": true, "cover": false, "lyrics": true},
+		"kugou":       {"tags": true, "cover": true, "lyrics": true},
+		"kuwo":        {"tags": true, "cover": true, "lyrics": false},
+	}
+	return caps
+}
+
+// DefaultColumnWidths 返回每列的默认像素宽度。
+func DefaultColumnWidths() map[string]int {
+	w := map[string]int{
+		"fileName": 240, "dir": 200, "format": 72, "title": 180, "artist": 140,
+		"album": 160, "albumArtist": 140, "year": 72, "trackNumber": 80,
+		"genre": 120, "composer": 140, "lyricist": 140, "comment": 200,
+		"cover": 72, "lyrics": 72, "bitDepth": 72, "channels": 72,
+		"sampleRate": 96, "bitrate": 88, "duration": 88, "modTime": 150, "status": 88,
+	}
+	return w
+}
+
+// legacyEnabled 是 v1 配置里"未被用户改过"的启用集合。
+// 只有当旧配置恰好等于这一组时才迁移到新默认；用户自己勾过的选择永远保留。
+var legacyEnabled = map[string]bool{
+	"musicbrainz": true, "coverart": true, "itunes": true, "lrclib": true,
+	"lastfm": false, "netease": false, "qq": false, "kugou": false, "kuwo": false,
+}
+
+// migrate 把旧版本的配置收敛到当前版本的默认值。
+func migrate(s *model.Settings) {
+	if s.Version >= CurrentVersion {
+		return
+	}
+	if s.Version == 1 && sameEnabled(s.Providers.Enabled, legacyEnabled) {
+		for id := range s.Providers.Enabled {
+			s.Providers.Enabled[id] = id == "musicbrainz" || id == "coverart"
+		}
+	}
+	s.Version = CurrentVersion
+}
+
+func sameEnabled(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range b {
+		if a[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
 // Normalize 把缺失或越界的值收敛到合法范围。
 //
 // 为什么不直接信任文件内容：settings.jsonc 允许用户手改，
 // 手改出错时不能因为一个 0 值的超时时间就让所有请求立刻失败。
 func Normalize(s model.Settings) model.Settings {
 	d := Defaults()
+	migrate(&s)
 
 	if s.Version <= 0 {
 		s.Version = CurrentVersion
@@ -145,6 +210,25 @@ func Normalize(s model.Settings) model.Settings {
 	}
 	if s.Providers.Concurrency < 1 || s.Providers.Concurrency > 8 {
 		s.Providers.Concurrency = d.Providers.Concurrency
+	}
+	if s.Providers.SearchLimit < 1 || s.Providers.SearchLimit > 50 {
+		s.Providers.SearchLimit = d.Providers.SearchLimit
+	}
+	if s.Providers.Capabilities == nil {
+		s.Providers.Capabilities = d.Providers.Capabilities
+	} else {
+		for id, caps := range d.Providers.Capabilities {
+			existing, ok := s.Providers.Capabilities[id]
+			if !ok {
+				s.Providers.Capabilities[id] = caps
+				continue
+			}
+			for cap, on := range caps {
+				if _, has := existing[cap]; !has {
+					existing[cap] = on
+				}
+			}
+		}
 	}
 
 	if s.Lyrics.DefaultEncoding == "" {
@@ -178,8 +262,30 @@ func Normalize(s model.Settings) model.Settings {
 	if s.UI.DefaultSort.Field == "" {
 		s.UI.DefaultSort = d.UI.DefaultSort
 	}
+	// 列顺序只保留已知列并补齐新增列；用户自定义过的顺序不会被打乱。
+	s.UI.ColumnOrder = completeColumns(s.UI.ColumnOrder)
 	if len(s.UI.VisibleColumns) == 0 {
 		s.UI.VisibleColumns = d.UI.VisibleColumns
+	} else {
+		visible := s.UI.VisibleColumns[:0]
+		for _, key := range s.UI.VisibleColumns {
+			if ValidColumn(key) {
+				visible = append(visible, key)
+			}
+		}
+		s.UI.VisibleColumns = visible
+		if len(s.UI.VisibleColumns) == 0 {
+			s.UI.VisibleColumns = d.UI.VisibleColumns
+		}
+	}
+	if s.UI.ColumnWidths == nil {
+		s.UI.ColumnWidths = d.UI.ColumnWidths
+	} else {
+		for key, width := range d.UI.ColumnWidths {
+			if w, ok := s.UI.ColumnWidths[key]; !ok || w < 40 || w > 800 {
+				s.UI.ColumnWidths[key] = width
+			}
+		}
 	}
 
 	// 历史容量的下限是 64MB：再小就连一批快照都存不下，
@@ -212,6 +318,9 @@ func Validate(s model.Settings) error {
 	}
 	if s.Providers.Concurrency < 1 || s.Providers.Concurrency > 8 {
 		return model.NewError(model.CodeInvalidInput, "providers.concurrency", "并发数需在 1–8 之间")
+	}
+	if s.Providers.SearchLimit < 1 || s.Providers.SearchLimit > 50 {
+		return model.NewError(model.CodeInvalidInput, "providers.searchLimit", "搜索条数需在 1–50 之间")
 	}
 	return nil
 }
@@ -247,6 +356,27 @@ func completeOrder(in []string) []string {
 	for _, id := range ProviderIDs {
 		if !seen[id] {
 			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ValidColumn 是 model.ValidColumn 的包内别名，省略前缀让调用处更短。
+func ValidColumn(key string) bool { return model.ValidColumn(key) }
+
+func completeColumns(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(model.ColumnKeys))
+	for _, key := range in {
+		if !ValidColumn(key) || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	for _, key := range model.ColumnKeys {
+		if !seen[key] {
+			out = append(out, key)
 		}
 	}
 	return out

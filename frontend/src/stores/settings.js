@@ -132,5 +132,15 @@ export const useSettingsStore = defineStore("settings", {
     setProviderOrder(order) {
       return this.update({ providers: { order } });
     },
+
+    // 能力开关与"源是否勾选"是两件事：前者决定用这个源做什么，
+    // 后者决定用不用这个源。只有两者同时为真才会真正联网。
+    setProviderCapability(id, cap, enabled) {
+      return this.update({ providers: { capabilities: { [id]: { [cap]: Boolean(enabled) } } } });
+    },
+
+    setSearchLimit(limit) {
+      return this.update({ providers: { searchLimit: limit } });
+    },
   },
 });

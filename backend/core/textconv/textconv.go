@@ -204,6 +204,9 @@ func Fields(in model.TagFields, direction string) (model.TagFields, []string, er
 	if err := convert("composer", in.Composer, func(v string) { out.Composer = v }); err != nil {
 		return in, nil, err
 	}
+	if err := convert("lyricist", in.Lyricist, func(v string) { out.Lyricist = v }); err != nil {
+		return in, nil, err
+	}
 	if err := convert("genre", in.Genre, func(v string) { out.Genre = v }); err != nil {
 		return in, nil, err
 	}

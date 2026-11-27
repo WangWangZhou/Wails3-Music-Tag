@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -68,6 +69,12 @@ func (s *Store) LoadTags(ctx context.Context, ids []string, h *task.Handle) (ok 
 				s.mu.RUnlock()
 
 				doc, err := tag.Read(path)
+				// 歌词存在标记要读盘，放在锁外做：
+				// 持着全局锁做 IO 会让界面在批量读标签时卡住。
+				hasLyrics := false
+				if err == nil {
+					hasLyrics = lyricPresent(path)
+				}
 				s.mu.Lock()
 				if err != nil {
 					failCount.Add(1)
@@ -77,6 +84,8 @@ func (s *Store) LoadTags(ctx context.Context, ids []string, h *task.Handle) (ok 
 					it.tags = doc.Fields
 					it.base = doc.Fields
 					it.tagsRead = true
+					it.hasCover = len(doc.Pictures) > 0
+					it.hasLyrics = hasLyrics
 				}
 				name := it.name
 				s.mu.Unlock()
@@ -106,4 +115,41 @@ func (s *Store) LoadTags(ctx context.Context, ids []string, h *task.Handle) (ok 
 
 	done := int(processed.Load())
 	return done - int(failCount.Load()), int(failCount.Load())
+}
+
+// LoadAllTags 把所有未读标签补齐，供"按标签列排序"使用。
+// 与 LoadTags 共用同一套并发与进度逻辑，区别只在目标集合。
+func (s *Store) LoadAllTags(ctx context.Context, h *task.Handle) (int, int) {
+	ids := make([]string, 0)
+	s.mu.RLock()
+	for _, it := range s.items {
+		if !it.tagsRead {
+			ids = append(ids, it.id)
+		}
+	}
+	s.mu.RUnlock()
+	if len(ids) == 0 {
+		return 0, 0
+	}
+	return s.LoadTags(ctx, ids, h)
+}
+
+// PendingTags 返回还需要读取标签的曲目数。
+func (s *Store) PendingTags() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, it := range s.items {
+		if !it.tagsRead {
+			n++
+		}
+	}
+	return n
+}
+
+// lyricPresent 判断文件里是否嵌了非空歌词。
+// 只想"有没有"，所以拿到文本就停，不需要返回内容。
+func lyricPresent(path string) bool {
+	lyr, err := tag.ReadLyrics(path)
+	return err == nil && lyr != nil && strings.TrimSpace(lyr.Text) != ""
 }

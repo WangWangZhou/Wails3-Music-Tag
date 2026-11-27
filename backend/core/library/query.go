@@ -151,9 +151,8 @@ func (s *Store) pendingLocked() int {
 }
 
 func normalizeSort(v string) model.SortField {
-	switch model.SortField(v) {
-	case model.SortSize, model.SortDuration, model.SortBitrate, model.SortSampleRate,
-		model.SortFormat, model.SortTitle, model.SortArtist, model.SortAlbum, model.SortModTime:
+	// 表格列与排序字段共用同一份白名单：界面上能点的列后端一定认识。
+	if model.ValidColumn(v) {
 		return model.SortField(v)
 	}
 	return model.SortFileName
@@ -176,12 +175,18 @@ func matchKeyword(it *item, keyword string) bool {
 // 否则用户点"按时长升序"会看到一屏 0 秒的条目排在前面，像是数据坏了。
 func sortItems(items []*item, field model.SortField, desc bool) {
 	probeField := field.RequiresProbe()
+	tagField := field.RequiresTags()
 
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 
 		if probeField && a.props.Probed != b.props.Probed {
 			return a.props.Probed
+		}
+		// 标签未读的行排在最后，无论升降序；
+		// 否则用户点"按年份排序"会看到一堆空值在最前面。
+		if tagField && a.tagsRead != b.tagsRead {
+			return a.tagsRead
 		}
 
 		v := compareField(a, b, field)
@@ -215,6 +220,32 @@ func compareField(a, b *item, field model.SortField) int {
 		return strings.Compare(strings.ToLower(a.tags.Artist), strings.ToLower(b.tags.Artist))
 	case model.SortAlbum:
 		return strings.Compare(strings.ToLower(a.tags.Album), strings.ToLower(b.tags.Album))
+	case model.SortDir:
+		return strings.Compare(strings.ToLower(a.dir), strings.ToLower(b.dir))
+	case model.SortAlbumArtist:
+		return strings.Compare(strings.ToLower(a.tags.AlbumArtist), strings.ToLower(b.tags.AlbumArtist))
+	case model.SortComposer:
+		return strings.Compare(strings.ToLower(a.tags.Composer), strings.ToLower(b.tags.Composer))
+	case model.SortLyricist:
+		return strings.Compare(strings.ToLower(a.tags.Lyricist), strings.ToLower(b.tags.Lyricist))
+	case model.SortGenre:
+		return strings.Compare(strings.ToLower(a.tags.Genre), strings.ToLower(b.tags.Genre))
+	case model.SortComment:
+		return strings.Compare(strings.ToLower(a.tags.Comment), strings.ToLower(b.tags.Comment))
+	case model.SortYear:
+		return cmpInt(a.tags.Year, b.tags.Year)
+	case model.SortTrackNumber:
+		return cmpInt(a.tags.TrackNumber, b.tags.TrackNumber)
+	case model.SortCover:
+		return cmpBool(effectiveCover(a), effectiveCover(b))
+	case model.SortLyrics:
+		return cmpBool(effectiveLyrics(a), effectiveLyrics(b))
+	case model.SortBitDepth:
+		return cmpInt(a.props.BitDepth, b.props.BitDepth)
+	case model.SortChannels:
+		return cmpInt(a.props.Channels, b.props.Channels)
+	case model.SortStatus:
+		return strings.Compare(string(a.status), string(b.status))
 	}
 	return strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
 }
@@ -226,6 +257,25 @@ func displayTitle(it *item) string {
 		return it.tags.Title
 	}
 	return it.name
+}
+
+func effectiveCover(it *item) bool {
+	return it.hasCover || it.pendingCover != nil
+}
+
+func effectiveLyrics(it *item) bool {
+	return it.hasLyrics || it.pendingLyric != nil
+}
+
+// 有内容的排在前面，所以 true < false。
+func cmpBool(a, b bool) int {
+	switch {
+	case a && !b:
+		return -1
+	case !a && b:
+		return 1
+	}
+	return 0
 }
 
 func cmpInt(a, b int) int {

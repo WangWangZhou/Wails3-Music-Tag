@@ -3,26 +3,41 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import BatchEditDialog from "@/components/BatchEditDialog.vue";
+import ColumnPicker from "@/components/ColumnPicker.vue";
 import ConvertDialog from "@/components/ConvertDialog.vue";
 import MatchDialog from "@/components/MatchDialog.vue";
 import RenameDialog from "@/components/RenameDialog.vue";
 import TrackTable from "@/components/TrackTable.vue";
 import TagEditor from "@/components/TagEditor.vue";
+import { useColumnsStore } from "@/stores/columns";
 import { useLibraryStore } from "@/stores/library";
 import { useMatchStore } from "@/stores/match";
+import { useToastStore } from "@/stores/toast";
 import { useRouter } from "vue-router";
 
 const { t } = useI18n();
 const store = useLibraryStore();
+const columns = useColumnsStore();
 const match = useMatchStore();
+const toast = useToastStore();
 const router = useRouter();
 
 const keywordInput = ref("");
 const batchOpen = ref(false);
 const renameOpen = ref(false);
 const matchOpen = ref(false);
+const quickMediaKind = ref("");
 const convertOpen = ref(false);
+const columnsOpen = ref(false);
 const batchMatching = ref(false);
+
+// 标签页里的"网络封面/歌词"快捷入口：打开同一个匹配对话框，
+// 但直接切到媒体检索，用户不必先搜一遍候选。
+function openQuickMedia(kind) {
+  if (!store.activeId) return;
+  quickMediaKind.value = kind;
+  matchOpen.value = true;
+}
 // savePreview 非空时显示确认条：先让用户看到"将写入几条、跳过几条"，
 // 再决定是否落盘。批量保存是少数不可撤销的操作。
 const savePreview = ref(null);
@@ -50,7 +65,23 @@ watch(keywordInput, (value) => {
   }, 220);
 });
 
+// 提示不再占据表格上方的固定高度：消息到了右下角 toast 与状态栏，
+// error 仍留在 store 里供其他组件读取，只是不再渲染横幅。
+watch(
+  () => store.error,
+  (value) => {
+    if (value) toast.error(value);
+  }
+);
+watch(
+  () => store.notice,
+  (value) => {
+    if (value) toast.ok(t(value.key, value.params));
+  }
+);
+
 onMounted(async () => {
+  columns.syncFromSettings();
   store.bindEvents();
   await store.reload();
 });
@@ -98,7 +129,7 @@ async function startBatchMatch() {
 
 <template>
   <div class="workspace">
-    <div class="main">
+    <div class="main" data-file-drop-target :title="t('lib.dropHint')">
       <div class="toolbar">
         <div class="toolbar-left">
           <button class="button button-primary" :disabled="store.importing" @click="store.importFolder()">
@@ -167,13 +198,6 @@ async function startBatchMatch() {
         </div>
       </div>
 
-      <p v-if="store.error" class="banner banner-error" @click="store.dismissError()">
-        {{ store.error }}
-      </p>
-      <p v-else-if="store.notice" class="banner banner-ok" @click="store.dismissNotice()">
-        {{ t(store.notice.key, store.notice.params) }}
-      </p>
-
       <div v-if="savePreview" class="confirm">
         <div class="confirm-text">
           <strong>{{ t("lib.confirmSaveTitle") }}</strong>
@@ -202,6 +226,7 @@ async function startBatchMatch() {
         </div>
         <h1 class="empty-title">{{ t("empty.title") }}</h1>
         <p class="empty-desc">{{ t("empty.desc") }}</p>
+        <p class="drop-hint">{{ t("lib.dropHint") }}</p>
         <div class="empty-actions">
           <button class="button button-primary" @click="store.importFolder()">
             {{ t("empty.addFolder") }}
@@ -225,6 +250,7 @@ async function startBatchMatch() {
         @select-all="store.selectAllVisible"
         @sort="store.setSort"
         @load-more="store.loadMore"
+        @open-columns="columnsOpen = true"
       />
     </div>
 
@@ -235,8 +261,10 @@ async function startBatchMatch() {
       @patch="store.patchField"
       @save="store.save"
       @discard="store.discardChanges"
+      @quick-media="openQuickMedia"
     />
 
+    <ColumnPicker :open="columnsOpen" @close="columnsOpen = false" />
     <BatchEditDialog
       :open="batchOpen"
       :count="store.selected.length"
@@ -248,7 +276,15 @@ async function startBatchMatch() {
       :count="store.selected.length"
       @close="renameOpen = false"
     />
-    <MatchDialog :open="matchOpen" :track-id="store.activeId" @close="matchOpen = false" />
+    <MatchDialog
+      :open="matchOpen"
+      :track-id="store.activeId"
+      :initial-media="quickMediaKind"
+      @close="
+        matchOpen = false;
+        quickMediaKind = '';
+      "
+    />
     <ConvertDialog
       :open="convertOpen"
       :ids="store.selected.length > 0 ? store.selected : store.activeId ? [store.activeId] : []"
@@ -354,25 +390,6 @@ async function startBatchMatch() {
   background: var(--accent-soft);
 }
 
-.banner {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  cursor: pointer;
-  flex: none;
-}
-
-.banner-error {
-  background: rgba(209, 67, 67, 0.08);
-  color: var(--danger);
-}
-
-.banner-ok {
-  background: rgba(31, 145, 90, 0.08);
-  color: var(--ok);
-}
-
 .confirm {
   display: flex;
   align-items: center;
@@ -449,6 +466,17 @@ async function startBatchMatch() {
   max-width: 420px;
   color: var(--text-2);
   font-size: 13px;
+}
+
+.drop-hint {
+  margin: -6px 0 16px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.main.file-drop-target-active {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
 }
 
 .empty-actions {

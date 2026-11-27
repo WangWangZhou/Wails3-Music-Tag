@@ -78,10 +78,9 @@ func (e *Engine) coverOptions() cover.Options {
 	return e.coverOpt
 }
 
-
 // Search 检索单个曲目的候选，并把结果放进缓存。
-func (e *Engine) Search(ctx context.Context, trackID string, q provider.Query, only []string, limit int) ([]model.MatchCandidate, []model.ProviderFailure) {
-	cands, failures := e.reg.Search(ctx, q, only, limit)
+func (e *Engine) Search(ctx context.Context, trackID string, q provider.Query, cap string, only []string, limit int) ([]model.MatchCandidate, []model.ProviderFailure) {
+	cands, failures := e.reg.Search(ctx, q, cap, only, limit)
 
 	e.mu.Lock()
 	e.putCandidatesLocked(trackID, candidateEntry{candidates: cands, failures: failures, at: time.Now()})
@@ -94,12 +93,12 @@ func (e *Engine) Search(ctx context.Context, trackID string, q provider.Query, o
 //
 // 服务层不该自己拼查询条件：一旦两处各拼一份，用户在编辑面板改完标题
 // 直接点匹配，就可能拿旧标题去搜，而这种"匹配不准"极难复现。
-func (e *Engine) SearchTrack(ctx context.Context, store *library.Store, trackID string, only []string, limit int) ([]model.MatchCandidate, []model.ProviderFailure, error) {
+func (e *Engine) SearchTrack(ctx context.Context, store *library.Store, trackID string, cap string, only []string, limit int) ([]model.MatchCandidate, []model.ProviderFailure, error) {
 	if _, ok := store.Get(trackID); !ok {
 		return nil, nil, model.NewError(model.CodeNotFound, trackID, "曲目已不在列表中")
 	}
 	q, _ := e.queryFor(store, trackID)
-	cands, failures := e.Search(ctx, trackID, q, only, limit)
+	cands, failures := e.Search(ctx, trackID, q, cap, only, limit)
 	return cands, failures, nil
 }
 
@@ -136,18 +135,20 @@ func (e *Engine) Preview(ctx context.Context, trackID, candidateID string) (*mod
 		return nil, provider.AsModelError(err)
 	}
 
-	detail := &model.CandidateDetail{
-		Candidate: cand,
-		Tags:      raw.Tags,
+	detail := &model.CandidateDetail{Candidate: cand}
+	// 能力开关在预览层就生效：用户关掉"标签"后不该在预览里
+	// 看到一堆灰掉却仍可点"应用"的字段。
+	if e.reg.CapabilityEnabled(cand.ProviderID, model.CapabilityTags) {
+		detail.Tags = raw.Tags
 	}
-	if len(raw.Cover) > 0 {
+	if len(raw.Cover) > 0 && e.reg.CapabilityEnabled(cand.ProviderID, model.CapabilityCover) {
 		detail.Cover = &model.CoverData{
 			MIME:   raw.CoverMIME,
 			Base64: encodeBase64(raw.Cover),
 			Size:   len(raw.Cover),
 		}
 	}
-	if strings.TrimSpace(raw.Lyrics) != "" {
+	if strings.TrimSpace(raw.Lyrics) != "" && e.reg.CapabilityEnabled(cand.ProviderID, model.CapabilityLyrics) {
 		detail.Lyrics = &model.LyricsData{
 			Text:   raw.Lyrics,
 			Timed:  looksTimed(raw.Lyrics),
@@ -194,19 +195,23 @@ func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy stri
 		selected[f] = true
 	}
 
-	patch, changed := buildPatch(detail.Tags, current.Tags, strategy, selected)
 	var applied []string
-
-	// 空补丁不跳过：ApplyPatch 对"全 nil"就是一次空操作，
-	// 多加一处判断只会让"改封面但没改字段"的分支更容易写错。
-	if _, dirty, err := store.ApplyPatch(trackID, patch); err != nil {
-		return nil, err
-	} else if dirty {
-		applied = append(applied, changed...)
+	pid := detail.Candidate.ProviderID
+	// 能力开关是最终裁决：即使预览里漏了过滤，这里也不会把
+	// 用户明确关掉的封面/歌词/标签写进文件。
+	if e.reg.CapabilityEnabled(pid, model.CapabilityTags) {
+		patch, changed := buildPatch(detail.Tags, current.Tags, strategy, selected)
+		// 空补丁不跳过：ApplyPatch 对"全 nil"就是一次空操作，
+		// 多加一处判断只会让"改封面但没改字段"的分支更容易写错。
+		if _, dirty, err := store.ApplyPatch(trackID, patch); err != nil {
+			return nil, err
+		} else if dirty {
+			applied = append(applied, changed...)
+		}
 	}
 
 	// 封面：保留原封面开关优先于合并策略（需求 8.1 附加规则）。
-	if detail.Cover != nil && !keepOriginalCover {
+	if detail.Cover != nil && !keepOriginalCover && e.reg.CapabilityEnabled(pid, model.CapabilityCover) {
 		hasCover := len(current.Pictures) > 0
 		if strategy != model.StrategyFillEmpty || !hasCover {
 			if data, decErr := decodeBase64(detail.Cover.Base64); decErr == nil && len(data) > 0 {
@@ -218,7 +223,7 @@ func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy stri
 	}
 
 	// 歌词：仅填补空字段时不覆盖已有歌词。
-	if detail.Lyrics != nil && strings.TrimSpace(detail.Lyrics.Text) != "" {
+	if detail.Lyrics != nil && strings.TrimSpace(detail.Lyrics.Text) != "" && e.reg.CapabilityEnabled(pid, model.CapabilityLyrics) {
 		if strategy != model.StrategyFillEmpty || strings.TrimSpace(currentLyrics(store, trackID)) == "" {
 			if _, err := store.StageLyrics(trackID, detail.Lyrics.Text); err == nil {
 				applied = append(applied, "lyrics")
@@ -275,6 +280,7 @@ func buildPatch(src, current model.TagFields, strategy string, selected map[stri
 	str("album", src.Album, current.Album, func(v *string) { p.Album = v })
 	str("albumArtist", src.AlbumArtist, current.AlbumArtist, func(v *string) { p.AlbumArtist = v })
 	str("composer", src.Composer, current.Composer, func(v *string) { p.Composer = v })
+	str("lyricist", src.Lyricist, current.Lyricist, func(v *string) { p.Lyricist = v })
 	str("genre", src.Genre, current.Genre, func(v *string) { p.Genre = v })
 	str("comment", src.Comment, current.Comment, func(v *string) { p.Comment = v })
 	num("year", src.Year, current.Year, func(v *int) { p.Year = v })

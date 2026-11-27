@@ -3,6 +3,8 @@ package provider
 import (
 	"testing"
 	"time"
+
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/settings"
 )
 
 // TestBuiltinRateIntervalsMatchInfo 校验节流表与各源自述的限速一致。
@@ -48,6 +50,27 @@ func TestDefaultRegistryHasAllBuiltins(t *testing.T) {
 	for _, b := range builtins {
 		if !seen[b.id] {
 			t.Errorf("源 %s 没有出现在注册表里", b.id)
+		}
+	}
+}
+
+// settings 的能力默认值必须与实际源的声明一致：
+// 否则设置页会显示一个源根本做不到的能力，用户开了也没用。
+func TestDefaultCapabilitiesMatchProviders(t *testing.T) {
+	want := settings.DefaultCapabilities()
+	for _, p := range DefaultRegistry().List() {
+		declared := map[string]bool{}
+		for _, cap := range p.Capabilities {
+			declared[cap] = true
+		}
+		configured := want[p.ID]
+		if configured == nil {
+			t.Fatalf("源 %s 缺少默认能力配置", p.ID)
+		}
+		for cap := range declared {
+			if _, ok := configured[cap]; !ok {
+				t.Errorf("源 %s 的能力 %s 未在默认配置中声明", p.ID, cap)
+			}
 		}
 	}
 }

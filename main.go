@@ -33,6 +33,7 @@ func init() {
 	application.RegisterEvent[model.TaskDone]("task:done")
 	application.RegisterEvent[model.LibraryStats]("library:changed")
 	application.RegisterEvent[model.Settings]("settings:changed")
+	application.RegisterEvent[model.DroppedFiles]("files:dropped")
 }
 
 func main() {
@@ -130,15 +131,31 @@ func main() {
 		},
 	})
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     platform.ProductName,
-		Width:     1360,
-		Height:    820,
-		MinWidth:  1024,
-		MinHeight: 640,
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:          platform.ProductName,
+		EnableFileDrop: true,
+		Width:          1360,
+		Height:         820,
+		MinWidth:       1024,
+		MinHeight:      640,
 		// 浅色背景，避免 WebView 首帧前出现深色闪烁。
 		BackgroundColour: application.NewRGB(246, 247, 249),
 		URL:              "/",
+	})
+
+	// 只有标记了 data-file-drop-target 的区域才接收文件：
+	// 整个窗口都接收会让"拖到编辑框里"也触发导入，用户无法预期。
+	win.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		paths := event.Context().DroppedFiles()
+		if len(paths) == 0 {
+			return
+		}
+		details := event.Context().DropTargetDetails()
+		target := ""
+		if details != nil {
+			target = details.ElementID
+		}
+		app.Event.Emit("files:dropped", model.DroppedFiles{Paths: paths, DropTarget: target})
 	})
 
 	// 窗口就绪后再广播，保证前端订阅时不会漏掉事件。

@@ -5,6 +5,8 @@ import (
 	"os"
 
 	"github.com/alexballas/tunetag"
+	"github.com/alexballas/tunetag/flac"
+	"github.com/alexballas/tunetag/id3v2"
 
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/audio"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
@@ -53,6 +55,7 @@ func Read(path string) (*Document, error) {
 	}
 	doc.Fields.TrackNumber, doc.Fields.TrackTotal = t.TrackNumber()
 	doc.Fields.DiscNumber, doc.Fields.DiscTotal = t.DiscNumber()
+	doc.Fields.Lyricist = readLyricist(path, format)
 
 	for _, p := range t.Pictures() {
 		w, h := imageSize(p.Data)
@@ -69,6 +72,30 @@ func Read(path string) (*Document, error) {
 		doc.Warnings = append(doc.Warnings, "该文件没有标签信息")
 	}
 	return doc, nil
+}
+
+// readLyricist 读取作词家。tunetag 的统一 Tag 接口没有这一项，
+// 只能按容器读：ID3v2 用 TPE3（Lyricist），FLAC 用 LYRICIST。
+// 其他格式保持空串——写不出来就别假装读到了。
+func readLyricist(path string, format model.AudioFormat) string {
+	switch format {
+	case model.FormatMP3:
+		t, err := id3v2.ReadFile(path)
+		if err != nil {
+			return ""
+		}
+		for _, frame := range t.Frames {
+			if tf, ok := frame.(*id3v2.TextFrame); ok && tf.FrameID == "TPE3" {
+				return tf.String()
+			}
+		}
+	case model.FormatFLAC:
+		f, err := flac.ReadFile(path)
+		if err == nil && f.VorbisComment() != nil {
+			return f.VorbisComment().First("LYRICIST")
+		}
+	}
+	return ""
 }
 
 // describe 把底层错误压成一句人话，避免把 400 字的 Go 错误栈甩到界面上。

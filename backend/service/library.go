@@ -82,8 +82,22 @@ func (s *LibraryService) ListTracks(q model.ListQuery) (*model.ListResult, error
 		}
 	}
 
+	// 标签类排序同理：标题/年份/风格这些列在没打开过详情的行上
+	// 全是空值，不先补齐就读不出正确顺序。
+	didLoadTags := false
+	if model.SortField(q.SortBy).RequiresTags() {
+		if pending := s.store.PendingTags(); pending > 0 {
+			h, err := s.tasks.Begin(task.KindTags, pending)
+			if err == nil {
+				didLoadTags = true
+				s.store.LoadAllTags(h.Context(), h)
+				h.Finish(model.TaskStatusDone, "")
+			}
+		}
+	}
+
 	res := s.store.Query(q)
-	res.Probing = didProbe
+	res.Probing = didProbe || didLoadTags
 	return &res, nil
 }
 

@@ -16,6 +16,20 @@ const (
 	SortArtist     SortField = "artist"
 	SortAlbum      SortField = "album"
 	SortModTime    SortField = "modTime"
+	// 标签与文件属性列也都可以排序：ColumnKeys 里的每一项都是合法字段。
+	SortDir         SortField = "dir"
+	SortAlbumArtist SortField = "albumArtist"
+	SortYear        SortField = "year"
+	SortTrackNumber SortField = "trackNumber"
+	SortGenre       SortField = "genre"
+	SortComposer    SortField = "composer"
+	SortLyricist    SortField = "lyricist"
+	SortComment     SortField = "comment"
+	SortCover       SortField = "cover"
+	SortLyrics      SortField = "lyrics"
+	SortBitDepth    SortField = "bitDepth"
+	SortChannels    SortField = "channels"
+	SortStatus      SortField = "status"
 )
 
 // RequiresProbe 指示该排序字段是否必须先完成属性探测才有意义。
@@ -23,7 +37,20 @@ const (
 // 所以这类字段会触发一次全量补探测。
 func (f SortField) RequiresProbe() bool {
 	switch f {
-	case SortDuration, SortBitrate, SortSampleRate:
+	case SortDuration, SortBitrate, SortSampleRate, SortBitDepth, SortChannels:
+		return true
+	}
+	return false
+}
+
+// RequiresTags 指示该排序字段是否必须先读取标签。
+// 标签类排序会触发一次全量标签读取，否则未打开过详情的行
+// 全都是空串，排序结果看起来就是乱的。
+func (f SortField) RequiresTags() bool {
+	switch f {
+	case SortTitle, SortArtist, SortAlbum, SortAlbumArtist, SortYear,
+		SortTrackNumber, SortGenre, SortComposer, SortLyricist, SortComment,
+		SortCover, SortLyrics:
 		return true
 	}
 	return false

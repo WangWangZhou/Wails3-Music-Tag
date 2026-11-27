@@ -122,6 +122,7 @@ func writeMP3(path string, req Request) error {
 	t.SetAlbum(f.Album)
 	t.SetAlbumArtist(f.AlbumArtist)
 	t.SetComposer(f.Composer)
+	t.SetText("TPE3", f.Lyricist)
 	t.SetGenre(f.Genre)
 	t.SetText("TRCK", pair(f.TrackNumber, f.TrackTotal))
 	t.SetText("TPOS", pair(f.DiscNumber, f.DiscTotal))
@@ -208,6 +209,7 @@ func writeFLAC(path string, req Request) error {
 	vc.Set("ALBUM", f.Album)
 	vc.Set("ALBUMARTIST", f.AlbumArtist)
 	vc.Set("COMPOSER", f.Composer)
+	vc.Set("LYRICIST", f.Lyricist)
 	vc.Set("GENRE", f.Genre)
 	vc.Set("TRACKNUMBER", posInt(f.TrackNumber))
 	vc.Set("TRACKTOTAL", posInt(f.TrackTotal))
@@ -308,6 +310,7 @@ func verifyFields(path string, want model.TagFields) error {
 		{"专辑", got.Album, want.Album},
 		{"专辑艺术家", got.AlbumArtist, want.AlbumArtist},
 		{"作曲", got.Composer, want.Composer},
+		{"作词", got.Lyricist, want.Lyricist},
 		{"流派", got.Genre, want.Genre},
 		{"注释", got.Comment, want.Comment},
 	}

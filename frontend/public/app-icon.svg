@@ -1,5 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#2f6feb"/>
-  <path d="M38 16v20.5a7.5 7.5 0 1 1-5-7.06V16l17-3.2V28l-6 1.3V16z" fill="#fff" opacity=".95"/>
-  <circle cx="25.5" cy="44" r="5.5" fill="#fff"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3f8cff"/>
+      <stop offset="1" stop-color="#1f5fd6"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)"/>
+  <!-- 标签轮廓：右上角的缺口让图形一眼就是"标签"而不是普通音符 -->
+  <path d="M14 14h20l16 16-20 20L14 34V14z" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/>
+  <circle cx="21" cy="22" r="3.2" fill="#fff"/>
+  <!-- 音符 -->
+  <path d="M29 36V24l12-2.6v11.4" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="26.5" cy="36.5" rx="4.2" ry="3.3" fill="#fff"/>
+  <ellipse cx="38.5" cy="33.5" rx="4.2" ry="3.3" fill="#fff"/>
 </svg>

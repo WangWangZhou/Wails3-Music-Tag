@@ -27,7 +27,11 @@ const (
 // 与整体匹配的区别只在"筛哪一半"：走同一条搜索链、同一份缓存，
 // 这样用户在匹配对话框里点"换个封面"时不会再打一遍全部源。
 func (e *Engine) MediaCandidates(ctx context.Context, store *library.Store, trackID string, only []string, kind string) ([]model.MediaCandidate, []model.ProviderFailure, error) {
-	cands, failures, err := e.SearchTrack(ctx, store, trackID, only, defaultCandidateLimit)
+	cap := model.CapabilityCover
+	if kind == MediaLyrics {
+		cap = model.CapabilityLyrics
+	}
+	cands, failures, err := e.SearchTrack(ctx, store, trackID, cap, only, e.reg.SearchLimit())
 	if err != nil {
 		return nil, nil, err
 	}

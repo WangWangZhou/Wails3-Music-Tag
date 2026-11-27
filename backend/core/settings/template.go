@@ -26,14 +26,14 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
   },
 
   // 在线源：order 即优先级，enabled 是总开关。
-  // 国内源默认关闭，需要时再打开。
+  // 默认只开前两个（标签 + 封面），其余按需打开。
   "providers": {
     "order": ["musicbrainz", "coverart", "itunes", "lrclib", "lastfm", "netease", "qq", "kugou", "kuwo"],
     "enabled": {
       "musicbrainz": true,
       "coverart": true,
-      "itunes": true,
-      "lrclib": true,
+      "itunes": false,
+      "lrclib": false,
       // Last.fm 需要自己的 API Key，填写后把这里改成 true
       "lastfm": false,
       "netease": false,
@@ -44,6 +44,20 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
     "allowNetwork": true,
     "timeoutSeconds": 8,
     "concurrency": 3,
+    // 每个源单次搜索最多返回多少条候选（1–50）
+    "searchLimit": 10,
+    // 每个源可用的能力开关：只有源已勾选且这里为 true 才会真正生效
+    "capabilities": {
+      "musicbrainz": { "tags": true, "cover": true, "lyrics": false },
+      "coverart":    { "tags": false, "cover": true, "lyrics": false },
+      "itunes":      { "tags": true, "cover": true, "lyrics": false },
+      "lrclib":      { "tags": false, "cover": false, "lyrics": true },
+      "lastfm":      { "tags": true, "cover": false, "lyrics": false },
+      "netease":     { "tags": true, "cover": true, "lyrics": true },
+      "qq":          { "tags": true, "cover": false, "lyrics": true },
+      "kugou":       { "tags": true, "cover": true, "lyrics": true },
+      "kuwo":        { "tags": true, "cover": true, "lyrics": false }
+    },
     "lastfmApiKey": ""
   },
 
@@ -75,14 +89,16 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
     "retryCount": 2
   },
 
-  // 界面
+  // 界面：columnOrder 是全部列的顺序，visibleColumns 是其中可见的子集。
+  // columnWidths 省略时由程序按默认宽度补齐，拖拽表头即可修改。
   "ui": {
     // 空串表示跟随系统语言
     "locale": "",
     "theme": "system",
     "compactRows": false,
     "defaultSort": { "field": "fileName", "desc": false },
-    "visibleColumns": ["title", "artist", "album", "format", "duration", "bitrate", "size", "status"]
+    "columnOrder": ["fileName", "dir", "format", "title", "artist", "album", "albumArtist", "year", "trackNumber", "genre", "composer", "lyricist", "comment", "cover", "lyrics", "bitDepth", "channels", "sampleRate", "bitrate", "duration", "modTime", "status"],
+    "visibleColumns": ["fileName", "title", "artist", "album", "format", "duration", "bitrate", "status"]
   },
 
   // 历史快照：容量按"数据库 + 封面文件"合计计算

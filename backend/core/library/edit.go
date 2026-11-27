@@ -49,10 +49,17 @@ func (s *Store) ensureTagsLoaded(it *item) error {
 	if err != nil {
 		return err
 	}
+	// 封面摘要已在 doc 里，歌词要单独读一次：
+	// 两者都只在这里确定，"有封面/有歌词"列才不用逐行再开文件。
+	hasCover := len(doc.Pictures) > 0
+	hasLyrics := lyricPresent(path) // 锁外读盘，避免阻塞整张曲库
+
 	s.mu.Lock()
 	it.tags = doc.Fields
 	it.base = doc.Fields
 	it.tagsRead = true
+	it.hasCover = hasCover
+	it.hasLyrics = hasLyrics
 	s.mu.Unlock()
 	return nil
 }

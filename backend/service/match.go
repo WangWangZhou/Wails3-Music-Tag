@@ -141,7 +141,7 @@ func (s *MatchService) ResetProviders() ([]model.ProviderInfo, error) {
 func (s *MatchService) SearchCandidates(trackID string, providerIDs []string) (*model.CandidateSearchResult, error) {
 	s.syncConfig()
 	ctx := context.Background()
-	cands, failures, err := s.engine.SearchTrack(ctx, s.store, trackID, providerIDs, 0)
+	cands, failures, err := s.engine.SearchTrack(ctx, s.store, trackID, model.CapabilityTags, providerIDs, 0)
 	if err != nil {
 		return nil, err
 	}

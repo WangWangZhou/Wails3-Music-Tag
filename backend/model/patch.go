@@ -11,6 +11,7 @@ type FieldPatch struct {
 	Album       *string `json:"album"`
 	AlbumArtist *string `json:"albumArtist"`
 	Composer    *string `json:"composer"`
+	Lyricist    *string `json:"lyricist"`
 	Genre       *string `json:"genre"`
 	Comment     *string `json:"comment"`
 	Year        *int    `json:"year"`
@@ -37,6 +38,9 @@ func (p FieldPatch) Apply(base TagFields) TagFields {
 	}
 	if p.Composer != nil {
 		out.Composer = *p.Composer
+	}
+	if p.Lyricist != nil {
+		out.Lyricist = *p.Lyricist
 	}
 	if p.Genre != nil {
 		out.Genre = *p.Genre
@@ -110,6 +114,7 @@ func FullPatch(t TagFields) FieldPatch {
 		Album:       &t.Album,
 		AlbumArtist: &t.AlbumArtist,
 		Composer:    &t.Composer,
+		Lyricist:    &t.Lyricist,
 		Genre:       &t.Genre,
 		Comment:     &t.Comment,
 		Year:        &t.Year,

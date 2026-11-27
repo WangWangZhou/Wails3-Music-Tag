@@ -142,7 +142,7 @@ func TestRegistrySearchDegrades(t *testing.T) {
 	reg.Register(bad)
 	reg.Register(good)
 
-	res, failures := reg.Search(context.Background(), Query{Title: "夜曲"}, nil, 10)
+	res, failures := reg.Search(context.Background(), Query{Title: "夜曲"}, model.CapabilityTags, nil, 10)
 	if len(res) != 1 {
 		t.Fatalf("好源的结果应照常返回: %+v", res)
 	}
@@ -176,7 +176,7 @@ func TestRegistryRespectsNetworkSwitch(t *testing.T) {
 	reg.Register(p)
 	reg.Configure(model.ProvidersSettings{AllowNetwork: false, Enabled: map[string]bool{"x": true}})
 
-	res, failures := reg.Search(context.Background(), Query{Title: "a"}, nil, 5)
+	res, failures := reg.Search(context.Background(), Query{Title: "a"}, model.CapabilityTags, nil, 5)
 	if len(res) != 0 || len(failures) != 1 {
 		t.Fatalf("关闭联网时不应发出请求: res=%v failures=%v", res, failures)
 	}

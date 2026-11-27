@@ -7,6 +7,9 @@ import { MATCH_FIELDS, useMatchStore } from "@/stores/match";
 const props = defineProps({
   open: { type: Boolean, default: false },
   trackId: { type: String, default: "" },
+  // 从标签页"网络封面/歌词"进来时直接落在媒体检索，
+  // 不让用户先搜一遍标签候选。
+  initialMedia: { type: String, default: "" },
 });
 const emit = defineEmits(["close"]);
 
@@ -42,11 +45,12 @@ const lyricsPreview = computed(() => {
 });
 
 watch(
-  () => [props.open, props.trackId],
-  async ([open, trackId]) => {
+  () => [props.open, props.trackId, props.initialMedia],
+  async ([open, trackId, media]) => {
     if (!open || !trackId) return;
     if (store.providers.length === 0) await store.loadProviders();
     await store.openDialog(trackId);
+    if (media) await store.searchMedia(media);
   },
   { immediate: true }
 );

@@ -6,15 +6,19 @@ import { AppReady } from "@events";
 
 import { SUPPORTED_LOCALES, setLocale } from "@/locales";
 import { useAppStore } from "@/stores/app";
+import { useColumnsStore } from "@/stores/columns";
 import { useLibraryStore } from "@/stores/library";
 import { useMatchStore } from "@/stores/match";
 import { useSettingsStore } from "@/stores/settings";
+import { useToastStore } from "@/stores/toast";
 
 const { t, locale } = useI18n();
 const appStore = useAppStore();
+const columns = useColumnsStore();
 const library = useLibraryStore();
 const settings = useSettingsStore();
 const match = useMatchStore();
+const toast = useToastStore();
 
 const info = computed(() => appStore.info);
 // 主题以后端设置为准；首帧设置还没到，先用 document 上的初值避免闪烁。
@@ -54,6 +58,9 @@ onMounted(async () => {
     await settings.load();
     if (settings.value?.ui?.locale) locale.value = settings.value.ui.locale;
     localStorage.setItem("melotag.theme", settings.resolvedTheme);
+    // 列布局存在设置里，设置加载完成后再同步一次，
+    // 避免曲库页先按默认值渲染、随后突然跳变。
+    columns.syncFromSettings();
   } catch {
     // 设置读取失败不影响主流程，界面按默认主题与语言继续。
   }
@@ -76,7 +83,6 @@ onMounted(async () => {
   <div class="shell">
     <header class="topbar">
       <div class="brand">
-        <img class="brand-icon" src="/app-icon.svg" alt="" />
         <div class="brand-text">
           <span class="brand-name">{{ t("app.name") }}</span>
           <span class="brand-tagline">{{ t("app.tagline") }}</span>
@@ -112,9 +118,25 @@ onMounted(async () => {
       <RouterView />
     </main>
 
+    <div class="toast-layer" aria-live="polite">
+      <div
+        v-for="item in toast.items"
+        :key="item.id"
+        class="toast"
+        :class="`toast-${item.kind}`"
+        @click="toast.dismiss(item.id)"
+      >
+        <span class="toast-mark"></span>
+        <span class="toast-text">{{ item.message }}</span>
+      </div>
+    </div>
+
     <footer class="statusbar">
       <span class="status-left">
         <span class="dot" :class="task ? 'dot-busy' : 'dot-ok'"></span>
+        <span v-if="toast.last" class="last-toast" :class="`toast-${toast.last.kind}`" :title="toast.last.message">
+          {{ toast.last.message }}
+        </span>
         <span v-if="task" class="task">
           <span class="task-kind">{{ task.kind }}</span>
           <span class="task-count">{{ task.done }} / {{ task.total }}</span>
@@ -170,12 +192,6 @@ onMounted(async () => {
   align-items: center;
   gap: 10px;
   min-width: 0;
-}
-
-.brand-icon {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
 }
 
 .brand-text {
@@ -284,6 +300,69 @@ onMounted(async () => {
 .content {
   min-height: 0;
   overflow: hidden;
+}
+
+.toast-layer {
+  position: fixed;
+  right: 18px;
+  bottom: 42px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 380px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: toast-in 0.18s ease-out;
+}
+
+.toast-mark {
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+
+.toast.ok .toast-mark { background: var(--ok); }
+.toast.error .toast-mark { background: var(--danger); }
+.toast.info .toast-mark { background: var(--accent); }
+
+.toast-text {
+  overflow-wrap: anywhere;
+}
+
+.last-toast {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.last-toast.toast-error { color: var(--danger); }
+.last-toast.toast-ok { color: var(--ok); }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .statusbar {

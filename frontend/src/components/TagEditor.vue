@@ -12,7 +12,7 @@ const props = defineProps({
   saving: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["patch", "save", "discard"]);
+const emit = defineEmits(["patch", "save", "discard", "quick-media"]);
 const { t } = useI18n();
 const store = useLibraryStore();
 
@@ -86,6 +86,16 @@ function onNumber(field, event) {
   emit("patch", field, Number.isFinite(n) && n > 0 ? n : 0);
 }
 
+// 标签页里的快捷导入：结果一律只进暂存区，仍需点保存才落盘。
+async function importLyricsFile() {
+  const res = await store.importLyrics();
+  if (res?.text) await store.saveLyrics(res.text);
+}
+
+async function importCoverFile() {
+  await store.pickAndSetCover();
+}
+
 function formatSize(bytes) {
   if (!bytes) return "—";
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
@@ -151,6 +161,22 @@ function formatSize(bytes) {
         <span>{{ caps.reason }}</span>
       </div>
 
+      <div class="quick-actions">
+        <span class="quick-label">{{ t("lib.quickImport") }}</span>
+        <button class="button button-tiny" :disabled="!caps.writable" @click="importCoverFile">
+          {{ t("lib.quickCoverFile") }}
+        </button>
+        <button class="button button-tiny" :disabled="!caps.writable" @click="importLyricsFile">
+          {{ t("lib.quickLyricsFile") }}
+        </button>
+        <button class="button button-tiny" @click="emit('quick-media', 'cover')">
+          {{ t("lib.quickCoverNet") }}
+        </button>
+        <button class="button button-tiny" @click="emit('quick-media', 'lyrics')">
+          {{ t("lib.quickLyricsNet") }}
+        </button>
+      </div>
+
       <label class="field">
         <span class="label">{{ t("lib.colTitle") }}</span>
         <input class="input" :value="form.title" @change="onText('title', $event)" />
@@ -186,22 +212,57 @@ function formatSize(bytes) {
       <div class="row row-num">
         <label class="field">
           <span class="label">{{ t("lib.year") }}</span>
-          <input class="input mono" type="number" :value="form.year" @change="onNumber('year', $event)" />
+          <input
+            class="input mono"
+            type="number"
+            min="0"
+            placeholder="—"
+            :value="form.year || ''"
+            @change="onNumber('year', $event)"
+          />
         </label>
         <label class="field">
           <span class="label">{{ t("lib.track") }}</span>
           <div class="pair">
-            <input class="input mono" type="number" :value="form.trackNumber" @change="onNumber('trackNumber', $event)" />
+            <input
+              class="input mono"
+              type="number"
+              min="0"
+              placeholder="—"
+              :value="form.trackNumber || ''"
+              @change="onNumber('trackNumber', $event)"
+            />
             <span class="slash">/</span>
-            <input class="input mono" type="number" :value="form.trackTotal" @change="onNumber('trackTotal', $event)" />
+            <input
+              class="input mono"
+              type="number"
+              min="0"
+              placeholder="—"
+              :value="form.trackTotal || ''"
+              @change="onNumber('trackTotal', $event)"
+            />
           </div>
         </label>
         <label class="field">
           <span class="label">{{ t("lib.disc") }}</span>
           <div class="pair">
-            <input class="input mono" type="number" :value="form.discNumber" @change="onNumber('discNumber', $event)" />
+            <input
+              class="input mono"
+              type="number"
+              min="0"
+              placeholder="—"
+              :value="form.discNumber || ''"
+              @change="onNumber('discNumber', $event)"
+            />
             <span class="slash">/</span>
-            <input class="input mono" type="number" :value="form.discTotal" @change="onNumber('discTotal', $event)" />
+            <input
+              class="input mono"
+              type="number"
+              min="0"
+              placeholder="—"
+              :value="form.discTotal || ''"
+              @change="onNumber('discTotal', $event)"
+            />
           </div>
         </label>
       </div>
@@ -376,6 +437,44 @@ function formatSize(bytes) {
   padding: 14px;
   display: flex;
   flex-direction: column;
+}
+
+.quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.quick-label {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-right: 2px;
+  width: 100%;
+}
+
+.button-tiny {
+  padding: 3px 7px;
+  font-size: 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.button-tiny:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.button-tiny:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .field {

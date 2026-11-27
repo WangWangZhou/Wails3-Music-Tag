@@ -13,7 +13,10 @@ type ProviderInfo struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Capabilities []string `json:"capabilities"`
-	Enabled      bool     `json:"enabled"`
+	// ActiveCapabilities 是用户实际激活的能力（键为能力名）。
+	// 真正生效条件 = Enabled && 源声明该能力 && 这里的对应值为 true。
+	ActiveCapabilities map[string]bool `json:"activeCapabilities"`
+	Enabled            bool            `json:"enabled"`
 	Order        int      `json:"order"`
 	// NeedsKey 为真的源必须由用户填写自己的 API Key 才能工作。
 	NeedsKey   bool `json:"needsKey"`

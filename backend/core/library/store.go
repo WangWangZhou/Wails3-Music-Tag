@@ -45,6 +45,11 @@ type item struct {
 	pendingCoverW int
 	pendingCoverH int
 	pendingLyric  *string
+
+	// 封面与歌词的存在标记只在标签读取时确定，
+	// 让"按这两列排序"能直接使用，不必逐行再开一次文件。
+	hasCover  bool
+	hasLyrics bool
 }
 
 // refreshDirty 统一计算脏标记。
@@ -65,22 +70,31 @@ func (it *item) clearPending() {
 // 由前端回落到文件名，绝不用文件名伪造标签值。
 func (it *item) view() model.Track {
 	return model.Track{
-		ID:       it.id,
-		Path:     it.path,
-		Dir:      it.dir,
-		FileName: it.name,
-		Title:    it.tags.Title,
-		Artist:   it.tags.Artist,
-		Album:    it.tags.Album,
-		Format:   it.format,
-		Size:     it.size,
-		ModTime:  it.mtime,
-		Status:   it.status,
-		ErrCode:  it.errCode,
-		ErrMsg:   it.errMsg,
-		Props:    it.props,
-		TagsRead: it.tagsRead,
-		Dirty:    it.dirty,
+		ID:          it.id,
+		Path:        it.path,
+		Dir:         it.dir,
+		FileName:    it.name,
+		Title:       it.tags.Title,
+		Artist:      it.tags.Artist,
+		Album:       it.tags.Album,
+		AlbumArtist: it.tags.AlbumArtist,
+		Composer:    it.tags.Composer,
+		Lyricist:    it.tags.Lyricist,
+		Genre:       it.tags.Genre,
+		Comment:     it.tags.Comment,
+		Year:        it.tags.Year,
+		TrackNumber: it.tags.TrackNumber,
+		HasCover:    it.hasCover || it.pendingCover != nil,
+		HasLyrics:   it.hasLyrics || it.pendingLyric != nil,
+		Format:      it.format,
+		Size:        it.size,
+		ModTime:     it.mtime,
+		Status:      it.status,
+		ErrCode:     it.errCode,
+		ErrMsg:      it.errMsg,
+		Props:       it.props,
+		TagsRead:    it.tagsRead,
+		Dirty:       it.dirty,
 	}
 }
 

@@ -3,6 +3,7 @@ import { MatchService } from "@backend/service";
 
 import { describeError } from "@/utils/error";
 import { useLibraryStore } from "@/stores/library";
+import { useSettingsStore } from "@/stores/settings";
 
 // 可勾选字段就是 TagFields 的全部文本与数字字段。
 // 顺序与编辑面板一致，用户不必在两处记住两套顺序。
@@ -12,6 +13,7 @@ export const MATCH_FIELDS = [
   "album",
   "albumArtist",
   "composer",
+  "lyricist",
   "genre",
   "year",
   "trackNumber",
@@ -127,6 +129,15 @@ export const useMatchStore = defineStore("match", {
         this.providersError = describeError(err);
         return false;
       }
+    },
+
+    // toggleCapability 只改设置，随后重新读取源状态刷新按钮颜色。
+    // 后端在搜索时也会读同一份设置，所以前端按钮不可能"看起来关了实际还在用"。
+    async toggleCapability(id, cap, on) {
+      const settings = useSettingsStore();
+      const ok = await settings.setProviderCapability(id, cap, on);
+      if (ok) await this.loadProviders();
+      return Boolean(ok);
     },
 
     async resetProviders() {

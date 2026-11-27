@@ -73,7 +73,13 @@ export const useLibraryStore = defineStore("library", {
       if (unsubscribers.length > 0) return;
       unsubscribers.push(
         Events.On(TaskProgress, (event) => this.onProgress(event?.data ?? event)),
-        Events.On(TaskDone, (event) => this.onDone(event?.data ?? event))
+        Events.On(TaskDone, (event) => this.onDone(event?.data ?? event)),
+        // Wails 的原生拖放事件：只把路径交给导入流程，不绕过任何检查。
+        Events.On("files:dropped", (event) => {
+          const payload = event?.data ?? event;
+          const paths = payload?.paths ?? [];
+          if (paths.length > 0) this.runImport({ paths, recursive: true });
+        })
       );
     },
 

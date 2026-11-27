@@ -89,6 +89,8 @@ func changedPatch(next model.TagFields, changed []string) model.FieldPatch {
 			p.AlbumArtist = &next.AlbumArtist
 		case "composer":
 			p.Composer = &next.Composer
+		case "lyricist":
+			p.Lyricist = &next.Lyricist
 		case "genre":
 			p.Genre = &next.Genre
 		case "comment":
@@ -111,6 +113,8 @@ func fieldValue(t model.TagFields, field string) string {
 		return t.AlbumArtist
 	case "composer":
 		return t.Composer
+	case "lyricist":
+		return t.Lyricist
 	case "genre":
 		return t.Genre
 	case "comment":
