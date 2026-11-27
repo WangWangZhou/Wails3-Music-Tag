@@ -622,6 +622,20 @@ export const useLibraryStore = defineStore("library", {
       }
     },
 
+    // convertTags 只改内存。预览与执行共用同一个后端方法，
+    // 前端不需要自己算"哪些字段会变"，也就不会出现预览与实际不一致。
+    async convertTags(ids, direction, previewOnly) {
+      const list = ids && ids.length > 0 ? ids : this.activeId ? [this.activeId] : [];
+      if (list.length === 0) return null;
+      this.error = "";
+      try {
+        return await TagService.ConvertTags([...list], direction, Boolean(previewOnly));
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
     async cleanLyrics(text, ops) {
       try {
         return await MediaService.CleanLyrics(text, ops);

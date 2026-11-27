@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import BatchEditDialog from "@/components/BatchEditDialog.vue";
+import ConvertDialog from "@/components/ConvertDialog.vue";
 import MatchDialog from "@/components/MatchDialog.vue";
 import RenameDialog from "@/components/RenameDialog.vue";
 import TrackTable from "@/components/TrackTable.vue";
@@ -20,6 +21,7 @@ const keywordInput = ref("");
 const batchOpen = ref(false);
 const renameOpen = ref(false);
 const matchOpen = ref(false);
+const convertOpen = ref(false);
 const batchMatching = ref(false);
 // savePreview 非空时显示确认条：先让用户看到"将写入几条、跳过几条"，
 // 再决定是否落盘。批量保存是少数不可撤销的操作。
@@ -113,6 +115,9 @@ async function startBatchMatch() {
           </button>
           <button class="button" :disabled="store.selected.length === 0" @click="renameOpen = true">
             {{ t("rename.open") }}
+          </button>
+          <button class="button" :disabled="!store.activeId && store.selected.length === 0" @click="convertOpen = true">
+            {{ t("convert.open") }}
           </button>
           <button class="button" :disabled="!store.activeId" @click="openMatch">
             {{ t("match.open") }}
@@ -244,6 +249,11 @@ async function startBatchMatch() {
       @close="renameOpen = false"
     />
     <MatchDialog :open="matchOpen" :track-id="store.activeId" @close="matchOpen = false" />
+    <ConvertDialog
+      :open="convertOpen"
+      :ids="store.selected.length > 0 ? store.selected : store.activeId ? [store.activeId] : []"
+      @close="convertOpen = false"
+    />
   </div>
 </template>
 

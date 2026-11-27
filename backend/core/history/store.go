@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/platform/diskfree"
 )
 
 // Store 是历史的对外门面：负责加锁、把字节交给 blob 层、把文本塞进表。
@@ -50,6 +51,13 @@ func (s *Store) Enabled() bool {
 // 用户按了保存，最要紧的是把标签写进文件。
 func (s *Store) Record(entries []model.HistoryEntry, op, note string) int64 {
 	if s == nil || s.db == nil || len(entries) == 0 {
+		return 0
+	}
+
+	// 写之前先看磁盘：历史是"锦上添花"，把用户的系统盘写满
+	// 会让整个应用（甚至系统）出问题，这个代价远大于少一条还原点。
+	if !s.spaceAvailable(entries) {
+		s.logf("磁盘剩余空间不足，本次跳过历史快照", nil)
 		return 0
 	}
 
@@ -431,6 +439,33 @@ func boolInt(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// spaceAvailable 判断是否有足够空间写入这批快照。
+//
+// 按"快照体积的两倍 + 64MB"做要求：SQLite 写 WAL 时会额外占用
+// 与页数相当的空间，而且这一批写完之后用户还会继续保存。
+func (s *Store) spaceAvailable(entries []model.HistoryEntry) bool {
+	var need int64
+	for _, e := range entries {
+		if s.storeCover && e.HasCover {
+			need += int64(len(e.Cover))
+		}
+		if s.storeLyrics {
+			need += int64(len(e.Lyrics))
+		}
+	}
+	if need == 0 {
+		return true
+	}
+	need = need*2 + 64<<20
+
+	free, err := diskfree.Free(s.db.dir)
+	if err != nil {
+		// 查不到就照常写：宁可写失败也不能因为"测不出空间"而不留历史。
+		return true
+	}
+	return free > need
 }
 
 // Path 返回历史库文件位置；历史不可用时返回空串。
