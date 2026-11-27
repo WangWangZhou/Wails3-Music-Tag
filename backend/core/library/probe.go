@@ -175,7 +175,24 @@ func (s *Store) Detail(id string) (*model.TrackDetail, error) {
 
 	s.mu.RLock()
 	current := it.tags
+	pendingCover := it.pendingCover
+	pendingW, pendingH := it.pendingCoverW, it.pendingCoverH
 	s.mu.RUnlock()
+
+	// 有暂存封面时以暂存为准：否则换图后详情仍显示磁盘上的旧图，
+	// 用户会以为操作没生效。
+	if pendingCover != nil {
+		pictures = pictures[:0]
+		if !pendingCover.Remove && len(pendingCover.Data) > 0 {
+			pictures = append(pictures, model.CoverInfo{
+				MIME:   pendingCover.MIME,
+				Type:   pendingCover.Type,
+				Size:   len(pendingCover.Data),
+				Width:  pendingW,
+				Height: pendingH,
+			})
+		}
+	}
 
 	return &model.TrackDetail{
 		Track:        track,

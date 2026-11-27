@@ -14,9 +14,9 @@ import (
 
 // MediaService 负责封面与歌词。
 //
-// 与 TagService 的关系：这里的每次写入都会立即落盘（封面、歌词
-// 都是"选中即生效"的操作），但仍然复用 tag.WriteAll 这一条写盘路径，
-// 所以原子替换、写后校验、音频参数比对一样生效。
+// 所有修改都只暂存在内存，真正的落盘发生在 TagService.SaveTracks：
+// 字段、封面、歌词三项一次原子替换写进文件。这样批量应用 100 首歌
+// 只产生 100 次写盘和一条历史记录，而不是三次写盘与三倍的窗口期风险。
 type MediaService struct {
 	store  *library.Store
 	logger *slog.Logger
@@ -36,8 +36,8 @@ func (s *MediaService) GetCover(id string) (*model.CoverData, error) {
 	return s.store.Cover(id)
 }
 
-// SetCoverFromFile 从本地图片文件设置封面。
-func (s *MediaService) SetCoverFromFile(id, path string) (*model.TrackDetail, error) {
+// SetCoverFromFile 从本地图片文件暂存封面。
+func (s *MediaService) SetCoverFromFile(id, path string) (*model.StageResult, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, model.WrapError(model.CodePermission, path, "无法读取图片文件", err)
@@ -47,7 +47,7 @@ func (s *MediaService) SetCoverFromFile(id, path string) (*model.TrackDetail, er
 
 // SetCoverFromBase64 接受前端拖入或粘贴的图片。
 // 前端可能直接传 data:image/jpeg;base64,... 的 dataURL，这里统一剥掉前缀。
-func (s *MediaService) SetCoverFromBase64(id, encoded string) (*model.TrackDetail, error) {
+func (s *MediaService) SetCoverFromBase64(id, encoded string) (*model.StageResult, error) {
 	if i := strings.Index(encoded, ","); i >= 0 && strings.HasPrefix(encoded, "data:") {
 		encoded = encoded[i+1:]
 	}
@@ -58,26 +58,26 @@ func (s *MediaService) SetCoverFromBase64(id, encoded string) (*model.TrackDetai
 	return s.setCover(id, data)
 }
 
-func (s *MediaService) setCover(id string, data []byte) (*model.TrackDetail, error) {
+func (s *MediaService) setCover(id string, data []byte) (*model.StageResult, error) {
 	// 先挡掉明显过大的输入：读进内存的是原图，20MB 的图解码后
 	// 可能占几百 MB，压缩环节的像素上限拦不住"文件本身就很大"的情况。
 	const maxInput = 20 << 20
 	if len(data) > maxInput {
 		return nil, model.NewError(model.CodeInvalidInput, "", "图片文件超过 20MB，请先缩小后再试")
 	}
-	detail, err := s.store.SetCover(id, data, cover.Options{})
+	res, err := s.store.StageCover(id, data, cover.Options{})
 	if err != nil {
 		return nil, err
 	}
 	if s.logger != nil {
-		s.logger.Info("封面已更新", "id", id, "bytes", len(data))
+		s.logger.Info("封面已暂存", "id", id, "bytes", len(data))
 	}
-	return detail, nil
+	return res, nil
 }
 
-// RemoveCover 移除前封面。
-func (s *MediaService) RemoveCover(id string) (*model.TrackDetail, error) {
-	return s.store.RemoveCover(id)
+// RemoveCover 暂存"移除前封面"，保存后生效。
+func (s *MediaService) RemoveCover(id string) (*model.StageResult, error) {
+	return s.store.StageRemoveCover(id)
 }
 
 // ExportCover 把封面导出到指定路径。targetPath 由前端通过保存对话框获得。
@@ -96,14 +96,14 @@ func (s *MediaService) ExportCover(id, targetPath string) (string, error) {
 	return targetPath, nil
 }
 
-// GetLyrics 读取内嵌歌词。
+// GetLyrics 读取内嵌歌词。有暂存歌词时返回暂存内容。
 func (s *MediaService) GetLyrics(id string) (*model.LyricsData, error) {
 	return s.store.Lyrics(id)
 }
 
-// SetLyrics 写入歌词。空串表示删除内嵌歌词。
-func (s *MediaService) SetLyrics(id, text string) (*model.TrackDetail, error) {
-	return s.store.SetLyrics(id, text)
+// SetLyrics 暂存歌词，不写盘。空串表示保存时删除内嵌歌词。
+func (s *MediaService) SetLyrics(id, text string) (*model.StageResult, error) {
+	return s.store.StageLyrics(id, text)
 }
 
 // ImportLyricsFile 读取本地 LRC 并识别编码，但不写入文件。

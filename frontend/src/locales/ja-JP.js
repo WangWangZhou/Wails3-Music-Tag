@@ -127,7 +127,10 @@ export default {
     remove: "削除",
     coverHint: "JPG / PNG に対応。1MB 超または長辺 1200px 超は自動で縮小・再エンコードします。",
     coverExported: "カバーを書き出しました：{path}",
-    lyricsSaved: "歌詞を書き込みました",
+    staged: "未保存",
+    stagedHint: "変更はメモリ上だけです。上部の「選択を保存」でファイルに書き込みます。",
+    coverStaged: "カバーを保留しました。保存時に書き込みます",
+    lyricsStaged: "歌詞を保留しました。保存時に書き込みます",
     lyricsExported: "歌詞を書き出しました：{path}",
   },
   lyrics: {
@@ -146,8 +149,8 @@ export default {
     opStripTime: "タイムタグを削除",
     applyClean: "整形を適用",
     applyOffset: "オフセットを適用",
-    write: "歌詞を書き込む",
-    writeHint: "整形とオフセットは編集欄だけを変えます。「歌詞を書き込む」で保存されます。",
+    write: "歌詞を保留",
+    writeHint: "整形とオフセットは編集欄だけを変えます。「歌詞を保留」のあとでまとめて保存します。",
     pickOneOp: "整形項目を 1 つ以上選んでください",
   },
   meta: {

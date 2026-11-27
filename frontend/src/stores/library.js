@@ -11,6 +11,17 @@ const PAGE_SIZE = 300;
 // 事件订阅是模块级的：store 可能被重建，但底层监听必须只注册一次。
 let unsubscribers = [];
 
+// pictureOf 把封面数据转成详情里的摘要（不含 Base64）。
+function pictureOf(cover) {
+  return {
+    mime: cover.mime,
+    type: cover.type,
+    size: cover.size,
+    width: cover.width,
+    height: cover.height,
+  };
+}
+
 export const useLibraryStore = defineStore("library", {
   state: () => ({
     items: [],
@@ -371,14 +382,6 @@ export const useLibraryStore = defineStore("library", {
 
     // ---------- M3 批量编辑与重命名 ----------
 
-    // applyDetail 把后端返回的详情同步到面板与列表行。
-    // 后端写盘后会回读磁盘，界面必须以返回值为准，不能沿用本地输入值。
-    applyDetail(detail) {
-      if (!detail) return;
-      this.detail = detail;
-      this.mergeRow(detail.track);
-    },
-
     async applyBatchPatch(patch) {
       if (this.selected.length === 0) return null;
       this.error = "";
@@ -440,6 +443,10 @@ export const useLibraryStore = defineStore("library", {
         }
         await this.reload();
         if (this.activeId) await this.openDetail(this.activeId);
+        // 保存后磁盘已变，封面与歌词要重新取一次，
+        // 否则面板上还挂着"未保存"的状态标记。
+        if (this.activeId && this.cover) await this.loadCover(this.activeId);
+        if (this.activeId && this.lyrics) await this.loadLyrics(this.activeId);
         return report;
       } catch (err) {
         this.error = describeError(err);
@@ -512,8 +519,11 @@ export const useLibraryStore = defineStore("library", {
         const path = await SystemService.OpenFileWithFilter("选择封面图片", "*.jpg;*.jpeg;*.png");
         if (!path) return;
         this.coverLoading = true;
-        this.applyDetail(await MediaService.SetCoverFromFile(id, path));
-        await this.loadCover(id);
+        // 后端只暂存，返回的是待写入的封面；落盘统一走 saveIds。
+        const res = await MediaService.SetCoverFromFile(id, path);
+        this.applyStage(res, { pictures: res?.cover ? [pictureOf(res.cover)] : [] });
+        if (res?.cover) this.cover = res.cover;
+        this.notice = { key: "media.coverStaged", params: {} };
       } catch (err) {
         this.error = describeError(err);
       } finally {
@@ -524,8 +534,10 @@ export const useLibraryStore = defineStore("library", {
     async removeCover(id = this.activeId) {
       if (!id) return;
       try {
-        this.applyDetail(await MediaService.RemoveCover(id));
+        const res = await MediaService.RemoveCover(id);
+        this.applyStage(res, { pictures: [] });
         this.cover = null;
+        this.notice = { key: "media.coverStaged", params: {} };
       } catch (err) {
         this.error = describeError(err);
       }
@@ -555,12 +567,29 @@ export const useLibraryStore = defineStore("library", {
       }
     },
 
+    // applyStage 同步"暂存结果"：只改内存状态，磁盘还没有变化。
+    // 保存按钮的可用性依赖这里写回的 track.dirty，不能漏。
+    applyStage(res, { pictures } = {}) {
+      if (!res?.track) return;
+      this.mergeRow(res.track);
+      if (this.detail && res.track.id === this.activeId) {
+        this.detail = {
+          ...this.detail,
+          track: res.track,
+          pictures: pictures ?? this.detail.pictures ?? [],
+        };
+      }
+      this.refreshStats();
+    },
+
     async saveLyrics(text, id = this.activeId) {
       if (!id) return;
       try {
-        this.applyDetail(await MediaService.SetLyrics(id, text));
-        this.lyrics = { ...(this.lyrics ?? {}), text, timed: /\d+:\d+/.test(text) };
-        this.notice = { key: "media.lyricsSaved", params: {} };
+        // 与封面一样只暂存，真正写盘由 saveIds 统一完成。
+        const res = await MediaService.SetLyrics(id, text);
+        this.applyStage(res);
+        this.lyrics = res?.lyrics ?? { text, timed: /\d+:\d+/.test(text), staged: true };
+        this.notice = { key: "media.lyricsStaged", params: {} };
       } catch (err) {
         this.error = describeError(err);
       }

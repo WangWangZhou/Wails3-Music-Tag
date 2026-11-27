@@ -95,6 +95,7 @@ function exportFile(encoding) {
       </span>
       <span v-if="lyrics?.source" class="meta">{{ t("lyrics.source") }}：{{ lyrics.source }}</span>
       <span v-if="lyrics?.encoding" class="meta">{{ lyrics.encoding }}</span>
+      <span v-if="lyrics?.staged" class="badge warn">{{ t("media.staged") }}</span>
       <span class="meta">{{ t("lyrics.chars", { n: text.length }) }}</span>
     </div>
 
@@ -174,6 +175,11 @@ function exportFile(encoding) {
   border-color: var(--accent);
   color: var(--accent);
   background: var(--accent-soft);
+}
+
+.badge.warn {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .editor-area {

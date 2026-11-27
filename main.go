@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/library"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/settings"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/task"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/platform"
@@ -28,6 +29,7 @@ func init() {
 	application.RegisterEvent[model.TaskProgress]("task:progress")
 	application.RegisterEvent[model.TaskDone]("task:done")
 	application.RegisterEvent[model.LibraryStats]("library:changed")
+	application.RegisterEvent[model.Settings]("settings:changed")
 }
 
 func main() {
@@ -62,11 +64,20 @@ func main() {
 	tasks := task.NewManager(emit)
 	store := library.NewStore(filepath.Join(paths.Data, "probe-cache.json"), logger)
 
+	// 设置文件损坏时不阻断启动：settings.Open 会留档后回退默认值，
+	// 用户至少能进到界面里改回来。
+	settingsMgr, err := settings.Open(filepath.Join(paths.Data, "settings.jsonc"), logger)
+	if err != nil {
+		logger.Error("打开设置失败，使用默认值", "error", err)
+		settingsMgr, _ = settings.Open(filepath.Join(paths.Data, "settings.jsonc"), nil)
+	}
+
 	appService := service.NewAppService(paths, logger)
 	libraryService := service.NewLibraryService(store, tasks, logger)
 	tagService := service.NewTagService(store, tasks, logger)
 	renameService := service.NewRenameService(store, tasks, logger)
 	mediaService := service.NewMediaService(store, logger)
+	settingsService := service.NewSettingsService(settingsMgr, emit, logger)
 	systemService := service.NewSystemService(func() *application.App { return app })
 
 	app = application.New(application.Options{
@@ -78,6 +89,7 @@ func main() {
 			application.NewService(tagService),
 			application.NewService(renameService),
 			application.NewService(mediaService),
+			application.NewService(settingsService),
 			application.NewService(systemService),
 		},
 		Assets: application.AssetOptions{

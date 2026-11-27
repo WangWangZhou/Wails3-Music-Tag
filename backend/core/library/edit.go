@@ -31,7 +31,7 @@ func (s *Store) ApplyPatch(id string, p model.FieldPatch) (model.TagFields, bool
 	defer s.mu.Unlock()
 	next := p.Apply(it.tags)
 	it.tags = next
-	it.dirty = next != it.base
+	it.refreshDirty()
 	return next, it.dirty, nil
 }
 
@@ -60,6 +60,9 @@ func (s *Store) ensureTagsLoaded(it *item) error {
 // SaveOne 写盘并从磁盘回读，以磁盘内容为准更新内存。
 // 回读不是多此一举：标签库可能对字段做了归一化（例如年份写法），
 // 不回读就会出现"界面显示的值"与"文件里的值"不一致。
+//
+// 字段、暂存封面、暂存歌词在这一次调用里一起提交，
+// 因此只会复制一次文件，也不会出现"封面写进去了、字段还没保存"的半写状态。
 func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, error) {
 	it := s.item(id)
 	if it == nil {
@@ -72,6 +75,8 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 	s.mu.RLock()
 	path := it.path
 	fields := it.tags
+	pendingCover := it.pendingCover
+	pendingLyric := it.pendingLyric
 	dirty := it.dirty
 	s.mu.RUnlock()
 
@@ -81,10 +86,21 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 		return s.detailOf(id)
 	}
 
-	if err := tag.Write(path, fields, tag.Options{
-		ID3Version: opts.ID3Version,
-		KeepMtime:  opts.KeepMtime,
-	}); err != nil {
+	req := tag.Request{
+		Fields:  fields,
+		Options: tag.Options{ID3Version: opts.ID3Version, KeepMtime: opts.KeepMtime},
+	}
+	if pendingCover != nil {
+		action := *pendingCover
+		req.Cover = &action
+	}
+	if pendingLyric != nil {
+		req.Lyrics = &tag.LyricsUpdate{Text: *pendingLyric}
+	}
+
+	if err := tag.WriteAll(path, req); err != nil {
+		// 失败时保留暂存内容：用户换个目录或关掉占用程序后可以直接重试，
+		// 不用重新选一遍封面。
 		return nil, err
 	}
 
@@ -107,7 +123,11 @@ func (s *Store) refreshAfterWrite(it *item, path string) {
 		it.base = doc.Fields
 		it.tagsRead = true
 	}
-	it.dirty = false
+	// 暂存内容已经写进文件，无论回读成功与否都必须清掉：
+	// 留着会让界面继续显示"未保存"，而磁盘上其实已经是新值。
+	it.clearPending()
+	it.pendingCoverW, it.pendingCoverH = 0, 0
+	it.refreshDirty()
 	props := it.props
 	if fi, statErr := os.Stat(path); statErr == nil {
 		it.size = fi.Size()
@@ -120,6 +140,10 @@ func (s *Store) refreshAfterWrite(it *item, path string) {
 	}
 	s.invalidateSnapshotsLocked()
 	s.mu.Unlock()
+
+	// 缩略图按 path+mtime 缓存，文件已变，旧缩略图必须作废，
+	// 否则保存后列表里还挂着上一张封面。
+	s.invalidateThumbs(path)
 }
 
 // SaveMany 批量保存。单条失败不中断，全部结束后给出汇总。
@@ -163,10 +187,24 @@ func (s *Store) detailOf(id string) (*model.TrackDetail, error) {
 	if !ok {
 		return nil, model.NewError(model.CodeNotFound, id, "曲目已不在列表中")
 	}
+
+	// 暂存封面要反映到详情里，否则界面上的"封面"区域会显示磁盘上的旧图，
+	// 用户会以为换图没成功。
+	pictures := []model.CoverInfo{}
+	if it.pendingCover != nil && !it.pendingCover.Remove && len(it.pendingCover.Data) > 0 {
+		pictures = append(pictures, model.CoverInfo{
+			MIME:   it.pendingCover.MIME,
+			Type:   it.pendingCover.Type,
+			Size:   len(it.pendingCover.Data),
+			Width:  it.pendingCoverW,
+			Height: it.pendingCoverH,
+		})
+	}
+
 	return &model.TrackDetail{
 		Track:        it.view(),
 		Tags:         it.tags,
-		Pictures:     []model.CoverInfo{},
+		Pictures:     pictures,
 		Capabilities: tag.CapabilitiesOf(it.format),
 		Warnings:     []string{},
 	}, nil
@@ -209,9 +247,14 @@ func (s *Store) ReloadTags(ids []string) {
 	for _, id := range ids {
 		if it, ok := s.byID[id]; ok {
 			it.tagsRead = false
-			it.dirty = false
 			it.tags = model.TagFields{}
 			it.base = model.TagFields{}
+			// 放弃修改必须连暂存的封面与歌词一起丢，
+			// 否则用户点了"放弃"却发现封面还是刚换的那张。
+			it.clearPending()
+			it.pendingCoverW, it.pendingCoverH = 0, 0
+			it.refreshDirty()
+			s.invalidateThumbs(it.path)
 		}
 	}
 	s.invalidateSnapshotsLocked()

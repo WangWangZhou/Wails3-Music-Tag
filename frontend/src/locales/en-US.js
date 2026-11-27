@@ -127,7 +127,10 @@ export default {
     remove: "Remove",
     coverHint: "JPG / PNG. Images over 1MB or longer than 1200px are scaled and re-encoded automatically.",
     coverExported: "Cover exported to {path}",
-    lyricsSaved: "Lyrics written",
+    staged: "Unsaved",
+    stagedHint: "Changes are in memory only. Press “Save selected” to write them.",
+    coverStaged: "Cover staged, will be written on save",
+    lyricsStaged: "Lyrics staged, will be written on save",
     lyricsExported: "Lyrics exported to {path}",
   },
   lyrics: {
@@ -146,8 +149,8 @@ export default {
     opStripTime: "Strip timestamps",
     applyClean: "Apply cleanup",
     applyOffset: "Apply offset",
-    write: "Write lyrics",
-    writeHint: "Cleanup and offset only change the editor; press “Write lyrics” to save.",
+    write: "Stage lyrics",
+    writeHint: "Cleanup and offset only change the editor; press “Stage lyrics”, then save.",
     pickOneOp: "Pick at least one cleanup option",
   },
   meta: {

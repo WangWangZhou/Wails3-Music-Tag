@@ -65,6 +65,7 @@ function exportFile() {
         <span>{{ t("media.coverNone") }}</span>
       </div>
       <span v-if="loading" class="busy">{{ t("footer.busy") }}…</span>
+      <span v-else-if="cover?.staged" class="staged">{{ t("media.staged") }}</span>
     </div>
 
     <div class="meta">
@@ -85,7 +86,9 @@ function exportFile() {
       </button>
     </div>
 
-    <p class="hint">{{ t("media.coverHint") }}</p>
+    <p class="hint">
+      {{ cover?.staged ? t("media.stagedHint") : t("media.coverHint") }}
+    </p>
   </div>
 </template>
 
@@ -134,6 +137,18 @@ function exportFile() {
   right: 10px;
   font-size: 11px;
   color: var(--text-3);
+}
+
+.staged {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.6;
 }
 
 .meta {

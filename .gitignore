@@ -13,6 +13,8 @@ build/android/overlay.json
 build/android/gen/
 # Windows 构建时在根目录生成的资源文件
 *.syso
+# go build . 会在根目录生成以目录名命名的可执行文件
+/Wails3-Music-Tag.exe
 
 # 测试音频样本：版权与体积双重原因，只入库生成脚本与清单
 testdata/audio/

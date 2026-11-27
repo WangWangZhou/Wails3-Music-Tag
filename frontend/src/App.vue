@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { Events } from "@wailsio/runtime";
 import { AppReady } from "@events";
@@ -8,13 +8,16 @@ import LibraryView from "@/views/LibraryView.vue";
 import { SUPPORTED_LOCALES, setLocale } from "@/locales";
 import { useAppStore } from "@/stores/app";
 import { useLibraryStore } from "@/stores/library";
+import { useSettingsStore } from "@/stores/settings";
 
 const { t, locale } = useI18n();
 const appStore = useAppStore();
 const library = useLibraryStore();
+const settings = useSettingsStore();
 
 const info = computed(() => appStore.info);
-const theme = ref(document.documentElement.dataset.theme || "light");
+// 主题以后端设置为准；首帧设置还没到，先用 document 上的初值避免闪烁。
+const theme = computed(() => settings.resolvedTheme || document.documentElement.dataset.theme || "light");
 
 const task = computed(() => library.task);
 const progress = computed(() => {
@@ -25,23 +28,33 @@ const progress = computed(() => {
 
 let unsubscribeReady = null;
 
-function changeLocale(code) {
+async function changeLocale(code) {
+  // 设置还没加载完时先只切界面，用户能看到即时反馈；
+  // 落盘由设置页或下次交互补上。
   setLocale(code);
   locale.value = code;
+  await settings.setLocale(code);
 }
 
-function toggleTheme() {
+async function toggleTheme() {
   const next = theme.value === "dark" ? "light" : "dark";
-  theme.value = next;
   document.documentElement.dataset.theme = next;
-  localStorage.setItem("melotag.theme", next);
+  await settings.setTheme(next);
 }
 
 onMounted(async () => {
-  const savedTheme = localStorage.getItem("melotag.theme");
-  if (savedTheme) {
-    theme.value = savedTheme;
-    document.documentElement.dataset.theme = savedTheme;
+  // 缓存里存的是"上次实际使用的主题"，用来避免深色模式下首帧白屏；
+  // 真正的偏好仍以 settings.jsonc 为准，加载后会被覆盖。
+  const cached = localStorage.getItem("melotag.theme");
+  if (cached) document.documentElement.dataset.theme = cached;
+
+  settings.bindEvents();
+  try {
+    await settings.load();
+    if (settings.value?.ui?.locale) locale.value = settings.value.ui.locale;
+    localStorage.setItem("melotag.theme", settings.resolvedTheme);
+  } catch {
+    // 设置读取失败不影响主流程，界面按默认主题与语言继续。
   }
 
   // app:ready 只在窗口就绪后发一次，订阅早于事件就会漏；这里同时用

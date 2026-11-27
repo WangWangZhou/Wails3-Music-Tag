@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/audio"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/tag"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
 )
 
@@ -17,23 +18,47 @@ import (
 // 与 model.Track 分开是为了把"是否已读标签""是否脏"这类状态留在 core，
 // 而不是让前端能直接改。
 type item struct {
-	id       string
-	path     string
-	dir      string
-	name     string
-	size     int64
-	mtime    int64
-	format   model.AudioFormat
-	status   model.TrackStatus
-	errCode  string
-	errMsg   string
-	props    model.AudioProps
-	tags     model.TagFields
+	id      string
+	path    string
+	dir     string
+	name    string
+	size    int64
+	mtime   int64
+	format  model.AudioFormat
+	status  model.TrackStatus
+	errCode string
+	errMsg  string
+	props   model.AudioProps
+	tags    model.TagFields
 	// base 是磁盘上的原始标签，用来精确判断"脏"：
 	// 用户改了又改回去，dirty 必须自动变回 false，否则他会以为还有未保存修改。
 	base     model.TagFields
 	tagsRead bool
 	dirty    bool
+
+	// pendingCover / pendingLyrics 是尚未落盘的封面与歌词。
+	//
+	// 它们是"匹配应用只改内存"的前提：如果换封面立即写盘，
+	// 批量应用的 100 首歌就会产生 100 次整文件重写和 100 条历史记录，
+	// 而且字段还在内存里、封面已经进了文件，中断后无法整体撤销。
+	pendingCover  *tag.CoverAction
+	pendingCoverW int
+	pendingCoverH int
+	pendingLyric  *string
+}
+
+// refreshDirty 统一计算脏标记。
+//
+// 三个来源任一存在即为脏：标签字段与磁盘不同、有待写封面、有待写歌词。
+// 集中在一处算，避免出现"换了封面但保存按钮仍灰着"这类状态不一致。
+func (it *item) refreshDirty() {
+	it.dirty = it.tags != it.base || it.pendingCover != nil || it.pendingLyric != nil
+}
+
+// clearPending 丢弃未落盘的封面与歌词，回到磁盘状态。
+func (it *item) clearPending() {
+	it.pendingCover = nil
+	it.pendingLyric = nil
 }
 
 // view 投影成前端 DTO。标签未读取时 Title/Artist/Album 保持空串，
@@ -242,7 +267,6 @@ func (s *Store) invalidateSnapshotsLocked() {
 	s.snaps = make(map[string]*snapshot)
 	s.snapSeq = nil
 }
-
 
 // Close 落盘属性缓存。由 main 在 app.Run 返回后调用。
 func (s *Store) Close() error {

@@ -127,7 +127,10 @@ export default {
     remove: "移除",
     coverHint: "支持 JPG / PNG。超过 1MB 或长边超过 1200 像素时会自动缩放并重编码。",
     coverExported: "封面已导出到 {path}",
-    lyricsSaved: "歌词已写入",
+    staged: "未保存",
+    stagedHint: "改动只在内存里，点顶部的“保存选中”后才写入文件。",
+    coverStaged: "封面已暂存，保存后写入文件",
+    lyricsStaged: "歌词已暂存，保存后写入文件",
     lyricsExported: "歌词已导出到 {path}",
   },
   lyrics: {
@@ -146,8 +149,8 @@ export default {
     opStripTime: "移除时间标签",
     applyClean: "应用清洗",
     applyOffset: "应用偏移",
-    write: "写入歌词",
-    writeHint: "清洗与偏移只改编辑框内容，点“写入歌词”才会保存。",
+    write: "暂存歌词",
+    writeHint: "清洗与偏移只改编辑框内容；点“暂存歌词”后再统一保存。",
     pickOneOp: "请至少选择一项清洗操作",
   },
   meta: {
