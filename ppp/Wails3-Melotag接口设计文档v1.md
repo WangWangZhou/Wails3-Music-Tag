@@ -272,16 +272,23 @@
 | 方法 | 入参 | 出参 | 主要错误码 |
 | --- | --- | --- | --- |
 | `ListProviders` | — | `ProviderInfo[]` | — |
-| `UpdateProviders` | `{enabled[], order[]}` | `ProviderInfo[]` | `E_INVALID_INPUT` |
+| `UpdateProviders` | `enabled[], order[]` | `ProviderInfo[]` | `E_INVALID_INPUT` |
 | `ResetProviders` | — | `ProviderInfo[]` | — |
-| `SearchCandidates` | `{id, providerIds[]}` | `taskID` | `E_NETWORK`、`E_RATE_LIMITED` |
-| `GetCandidates` | `{trackId}` | `MatchCandidate[]` | `E_NOT_FOUND` |
-| `PreviewCandidate` | `{trackId, candidateId}` | `{tags, cover, lyric}` | `E_NOT_FOUND`、`E_NETWORK` |
-| `ApplyCandidate` | `{trackId, candidateId, strategy, fields[]}` | `{dirtyCount, applied[]}` | `E_INVALID_INPUT` |
-| `StartBatchMatch` | `{ids[], providerIds[], fields[], strategy}` | `taskID` | `E_NETWORK` |
-| `GetMatchReport` | `{taskID}` | `MatchReport` | `E_NOT_FOUND` |
-| `SearchLyrics` | `{trackId, providerIds[]}` | `LyricCandidate[]` | `E_NETWORK` |
-| `SearchCover` | `{trackId, providerIds[]}` | `CoverCandidate[]` | `E_NETWORK` |
+| `SearchCandidates` | `trackId, providerIds[]` | `CandidateSearchResult` | `E_NETWORK`、`E_RATE_LIMITED` |
+| `GetCandidates` | `trackId` | `CandidateSearchResult` | `E_NOT_FOUND` |
+| `PreviewCandidate` | `trackId, candidateId` | `CandidateDetail{tags, cover?, lyrics?}` | `E_NOT_FOUND`、`E_NETWORK` |
+| `ApplyCandidate` | `trackId, candidateId, strategy, fields[]` | `ApplyResult{applied[], track, dirty}` | `E_INVALID_INPUT` |
+| `StartBatchMatch` | `ids[], providerIds[], limit` | `MatchReport`（含 `taskId`） | `E_NETWORK`、`E_CONFLICT` |
+| `GetMatchReport` | `taskId` | `MatchReport` | `E_NOT_FOUND` |
+| `SearchLyrics` | `trackId, providerIds[]` | `MediaCandidate[]` | `E_NETWORK` |
+| `SearchCover` | `trackId, providerIds[]` | `MediaCandidate[]` | `E_NETWORK` |
+| `ApplyMedia` | `trackId, candidateId, kind` | `ApplyResult` | `E_NOT_FOUND` |
+
+> 与 v1 初稿的差异（实现阶段调整，理由见 6.2）：
+> ① `SearchCandidates` / `StartBatchMatch` 改为**同步返回结果**而不是只给 `taskID`；
+> ② `StartBatchMatch` 去掉 `fields[]` 与 `strategy`，批量阶段只收集候选；
+> ③ 新增 `ApplyMedia`，供"只换封面/只换歌词"直接应用；
+> ④ `GetCandidates` 与 `SearchCandidates` 统一返回 `CandidateSearchResult`（候选 + 逐源失败原因）。
 
 ### 6.1 关键规则
 
@@ -297,9 +304,18 @@
 | --- | --- | --- |
 | total | int | 参与匹配的曲目数 |
 | matched | int | 至少有一个候选的曲目数 |
-| applied | int | 已应用候选的曲目数 |
-| failed | array | `[{id, code, reason, provider}]` |
-| skipped | array | `[{id, reason}]` |
+| noCandidate | int | 一个候选都没有的曲目数 |
+| noResult | string[] | 上述曲目的 `trackId`，供复核队列显示 |
+| failed | array | `[{providerId, providerName, code, reason, count}]`，`count` 是整批失败次数 |
+| cancelled | bool | 用户中途取消；已收集的候选仍然有效 |
+| taskId | string | 关联任务 ID，可用于 `TaskService.Cancel` 与 `GetMatchReport` |
+
+### 6.2 实现期决策
+
+1. **同步返回而非派发任务**：九个源是**并发**请求的，单曲搜索的最坏耗时等于单个源超时（默认 8 秒），批量匹配则复用扫描任务同一套"同步调用 + `task:progress` 事件"模式。派发任务只会让前端多订阅一次结果事件，且要额外处理"结果事件先于订阅到达"的时序问题。
+2. **批量只收集候选**：`StartBatchMatch` 不带策略。应用发生在 `MatchQueueView` 的逐条复核里。中断时已收集的候选仍然可用（`cancelled=true`），不会出现半改半未改的曲库。
+3. **失败原因与候选一同返回**：只有候选列表时，用户无法区分"这首歌网上没有"和"九个源全部超时"，前者该放弃、后者该重试。
+4. **候选 ID 携带取图线索**：形如 `源:发布ID\x1f封面URL`，第三方地址不出后端，前端只拿候选 ID。
 
 ---
 

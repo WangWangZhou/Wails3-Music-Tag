@@ -10,6 +10,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/library"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/match"
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/provider"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/settings"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/task"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
@@ -80,6 +82,10 @@ func main() {
 	settingsService := service.NewSettingsService(settingsMgr, emit, logger)
 	systemService := service.NewSystemService(func() *application.App { return app })
 
+	// 在线源在启动时就按设置配置好一次：否则第一次搜索会用到构造函数里的
+	// 默认超时与并发，用户改过的值要等到下次改设置才生效。
+	matchService := service.NewMatchService(store, match.New(provider.DefaultRegistry()), settingsMgr, tasks, logger)
+
 	app = application.New(application.Options{
 		Name:        platform.ProductName,
 		Description: "跨平台音乐标签编辑器",
@@ -90,6 +96,7 @@ func main() {
 			application.NewService(renameService),
 			application.NewService(mediaService),
 			application.NewService(settingsService),
+			application.NewService(matchService),
 			application.NewService(systemService),
 		},
 		Assets: application.AssetOptions{

@@ -3,17 +3,24 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import BatchEditDialog from "@/components/BatchEditDialog.vue";
+import MatchDialog from "@/components/MatchDialog.vue";
 import RenameDialog from "@/components/RenameDialog.vue";
 import TrackTable from "@/components/TrackTable.vue";
 import TagEditor from "@/components/TagEditor.vue";
 import { useLibraryStore } from "@/stores/library";
+import { useMatchStore } from "@/stores/match";
+import { useRouter } from "vue-router";
 
 const { t } = useI18n();
 const store = useLibraryStore();
+const match = useMatchStore();
+const router = useRouter();
 
 const keywordInput = ref("");
 const batchOpen = ref(false);
 const renameOpen = ref(false);
+const matchOpen = ref(false);
+const batchMatching = ref(false);
 // savePreview 非空时显示确认条：先让用户看到"将写入几条、跳过几条"，
 // 再决定是否落盘。批量保存是少数不可撤销的操作。
 const savePreview = ref(null);
@@ -66,6 +73,25 @@ async function confirmSave() {
   savePreview.value = null;
   if (ids.length > 0) await store.saveIds(ids);
 }
+
+// openMatch 针对当前选中的那一首。匹配只改内存，需要用户再点保存。
+function openMatch() {
+  if (!store.activeId) return;
+  matchOpen.value = true;
+}
+
+// startBatchMatch 只收集候选，随后把用户带到复核队列逐条确认。
+// 中途取消也照样跳转：已收集的候选仍然可用，不该白跑一趟。
+async function startBatchMatch() {
+  if (batchMatching.value || store.selected.length === 0) return;
+  batchMatching.value = true;
+  try {
+    const report = await match.startBatch([...store.selected]);
+    if (report) await router.push("/match");
+  } finally {
+    batchMatching.value = false;
+  }
+}
 </script>
 
 <template>
@@ -87,6 +113,16 @@ async function confirmSave() {
           </button>
           <button class="button" :disabled="store.selected.length === 0" @click="renameOpen = true">
             {{ t("rename.open") }}
+          </button>
+          <button class="button" :disabled="!store.activeId" @click="openMatch">
+            {{ t("match.open") }}
+          </button>
+          <button
+            class="button"
+            :disabled="store.selected.length === 0 || batchMatching"
+            @click="startBatchMatch"
+          >
+            {{ batchMatching ? t("match.batchRunning") : t("match.batch") }}
           </button>
           <button
             class="button"
@@ -207,6 +243,7 @@ async function confirmSave() {
       :count="store.selected.length"
       @close="renameOpen = false"
     />
+    <MatchDialog :open="matchOpen" :track-id="store.activeId" @close="matchOpen = false" />
   </div>
 </template>
 

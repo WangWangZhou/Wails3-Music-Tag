@@ -19,6 +19,11 @@ type Manager struct {
 	path   string
 	cur    model.Settings
 	logger *slog.Logger
+	// seq 是设置的修改代数，每次成功保存后自增。
+	//
+	// 存在的理由是让"依赖设置的组件"能廉价地判断是否需要重新应用：
+	// 逐字段比对比设置本身还贵，而且 Providers.Enabled 是 map，不可比较。
+	seq uint64
 }
 
 // Open 读取配置文件；文件不存在时写出一份带注释的默认配置。
@@ -100,7 +105,17 @@ func (m *Manager) Update(patch map[string]any) (model.Settings, error) {
 	}
 
 	m.cur = next
+	// 只有真正写盘成功才推进代数：写失败时代数不变，
+	// 下游不会误以为"新配置已经生效"。
+	m.seq++
 	return clone(next), nil
+}
+
+// Seq 返回设置的修改代数。同一个代数意味着内容从未变过。
+func (m *Manager) Seq() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.seq
 }
 
 // Reset 恢复默认设置。group 为空表示全部重置，

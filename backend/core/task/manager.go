@@ -21,6 +21,9 @@ const (
 	KindTags   = "tags"
 	KindSave   = "save"
 	KindRename = "rename"
+	// KindMatch 是在线匹配。它只读网络、只写内存缓存，与写盘任务不冲突，
+	// 因此不并入 write 组：用户在匹配过程中应该还能保存别的曲目。
+	KindMatch = "match"
 )
 
 // groupOf 把会互相破坏的任务归为一组。

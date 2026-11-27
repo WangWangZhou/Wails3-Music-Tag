@@ -4,16 +4,17 @@ import { useI18n } from "vue-i18n";
 import { Events } from "@wailsio/runtime";
 import { AppReady } from "@events";
 
-import LibraryView from "@/views/LibraryView.vue";
 import { SUPPORTED_LOCALES, setLocale } from "@/locales";
 import { useAppStore } from "@/stores/app";
 import { useLibraryStore } from "@/stores/library";
+import { useMatchStore } from "@/stores/match";
 import { useSettingsStore } from "@/stores/settings";
 
 const { t, locale } = useI18n();
 const appStore = useAppStore();
 const library = useLibraryStore();
 const settings = useSettingsStore();
+const match = useMatchStore();
 
 const info = computed(() => appStore.info);
 // 主题以后端设置为准；首帧设置还没到，先用 document 上的初值避免闪烁。
@@ -83,6 +84,15 @@ onMounted(async () => {
         <span class="badge">v{{ info?.version || "0.1.0" }}</span>
       </div>
 
+      <nav class="nav">
+        <RouterLink to="/library" class="nav-item">{{ t("nav.library") }}</RouterLink>
+        <RouterLink to="/match" class="nav-item">
+          {{ t("nav.match") }}
+          <span v-if="match.queueRemaining" class="nav-count">{{ match.queueRemaining }}</span>
+        </RouterLink>
+        <RouterLink to="/settings" class="nav-item">{{ t("nav.settings") }}</RouterLink>
+      </nav>
+
       <div class="topbar-actions">
         <label class="select-wrap" :title="t('lang.label')">
           <select :value="locale" class="select" @change="changeLocale($event.target.value)">
@@ -98,7 +108,7 @@ onMounted(async () => {
     </header>
 
     <main class="content">
-      <LibraryView />
+      <RouterView />
     </main>
 
     <footer class="statusbar">
@@ -185,6 +195,46 @@ onMounted(async () => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  margin-left: 10px;
+}
+
+.nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.nav-item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.nav-item.router-link-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.nav-count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
 }
 
 .badge {
