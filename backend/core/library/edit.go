@@ -64,6 +64,15 @@ func (s *Store) ensureTagsLoaded(it *item) error {
 // 字段、暂存封面、暂存歌词在这一次调用里一起提交，
 // 因此只会复制一次文件，也不会出现"封面写进去了、字段还没保存"的半写状态。
 func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, error) {
+	var sink []model.HistoryEntry
+	detail, err := s.saveOne(id, opts, &sink)
+	s.flushHistory(sink)
+	return detail, err
+}
+
+// saveOne 是保存的实际实现。sink 收集"写盘前的原样"，
+// 由调用方决定是逐条入库（单曲保存）还是一批入库（批量保存）。
+func (s *Store) saveOne(id string, opts model.SaveOptions, sink *[]model.HistoryEntry) (*model.TrackDetail, error) {
 	it := s.item(id)
 	if it == nil {
 		return nil, model.NewError(model.CodeNotFound, id, "曲目已不在列表中")
@@ -78,6 +87,7 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 	pendingCover := it.pendingCover
 	pendingLyric := it.pendingLyric
 	dirty := it.dirty
+	base := it.base
 	s.mu.RUnlock()
 
 	if !dirty {
@@ -98,6 +108,14 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 		req.Lyrics = &tag.LyricsUpdate{Text: *pendingLyric}
 	}
 
+	// 快照必须在写入之前取：写完之后磁盘上已经是新内容，
+	// 还原点就变成了"新内容"，历史也就失去意义。
+	if s.rec() != nil {
+		if e := captureBefore(id, path, base); e != nil {
+			*sink = append(*sink, *e)
+		}
+	}
+
 	if err := tag.WriteAll(path, req); err != nil {
 		// 失败时保留暂存内容：用户换个目录或关掉占用程序后可以直接重试，
 		// 不用重新选一遍封面。
@@ -107,6 +125,44 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 	s.refreshAfterWrite(it, path)
 
 	return s.detailOf(id)
+}
+
+// captureBefore 抓取写盘前的标签、封面与歌词。
+//
+// 解析失败时返回 nil 而不是半份快照：缺了封面的还原点会让用户
+// 以为"原图丢了"，宁可这次不留历史，也不要给一份不完整的历史。
+func captureBefore(id, path string, tags model.TagFields) *model.HistoryEntry {
+	e := &model.HistoryEntry{TrackID: id, Path: path, Tags: tags}
+
+	if cov, err := tag.ReadCover(path); err == nil && cov != nil && len(cov.Data) > 0 {
+		e.Cover = cov.Data
+		e.CoverMIME = cov.MIME
+		e.HasCover = true
+	}
+	if lyr, err := tag.ReadLyrics(path); err == nil && lyr != nil {
+		e.Lyrics = lyr.Text
+	}
+	return e
+}
+
+// flushHistory 把收集到的原样交给历史库。失败只记日志：
+// 用户按了保存，最要紧的是标签已经写进文件。
+func (s *Store) flushHistory(entries []model.HistoryEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	rec := s.rec()
+	if rec == nil {
+		return
+	}
+	op := "save"
+	note := ""
+	if len(entries) == 1 {
+		note = entries[0].Path
+	}
+	if batchID := rec.Record(entries, op, note); batchID == 0 && s.logger != nil {
+		s.logger.Warn("历史快照写入失败", "entries", len(entries))
+	}
 }
 
 // refreshAfterWrite 在写盘成功后同步内存状态。
@@ -150,6 +206,10 @@ func (s *Store) refreshAfterWrite(it *item, path string) {
 func (s *Store) SaveMany(ctx context.Context, ids []string, opts model.SaveOptions, h *task.Handle) model.SaveReport {
 	report := model.SaveReport{Errors: make([]model.SaveItemError, 0)}
 	h.SetTotal(len(ids))
+	// 整批只产生一条历史：用户点一次"保存 100 首"，还原时也应该
+	// 一次性退回这 100 首，而不是在历史列表里翻 100 条。
+	var sink []model.HistoryEntry
+	defer func() { s.flushHistory(sink) }()
 
 	for i, id := range ids {
 		if err := ctx.Err(); err != nil {
@@ -159,7 +219,7 @@ func (s *Store) SaveMany(ctx context.Context, ids []string, opts model.SaveOptio
 			report.Failed++
 			continue
 		}
-		if _, err := s.SaveOne(id, opts); err != nil {
+		if _, err := s.saveOne(id, opts, &sink); err != nil {
 			report.Failed++
 			item := model.SaveItemError{ID: id, Code: model.CodeInternal, Reason: err.Error()}
 			var appErr *model.AppError

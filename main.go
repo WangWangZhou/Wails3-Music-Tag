@@ -9,6 +9,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/history"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/library"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/match"
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/provider"
@@ -57,7 +58,17 @@ func main() {
 	// app 创建前注册，所以用闭包捕获这个变量，而不是先建 app 再建服务
 	// （服务的构造顺序被 application.Options 决定，无法反过来）。
 	var app *application.App
+	// histStore 在设置加载之后才能配置，而 emit 要在服务构造前就交给任务管理器，
+	// 所以先声明占位、用闭包捕获，避免"先有鸡还是先有蛋"。
+	var histStore *history.Store
 	emit := func(name string, payload any) {
+		// 历史容量上限可以随时改，改完必须立即作用于下一次保存，
+		// 否则用户把上限从 100GB 调到 2GB 后仍会继续超限写。
+		if name == "settings:changed" && histStore != nil {
+			if next, ok := payload.(model.Settings); ok {
+				histStore.Configure(next.History)
+			}
+		}
 		if app != nil {
 			app.Event.Emit(name, payload)
 		}
@@ -74,6 +85,16 @@ func main() {
 		settingsMgr, _ = settings.Open(filepath.Join(paths.Data, "settings.jsonc"), nil)
 	}
 
+	// 历史库打不开不算致命：没有还原点也能正常编辑，
+	// 因此在失败时退回一个空壳 Store，全部方法都是空操作。
+	histDB, histErr := history.Open(filepath.Join(paths.Data, "history"), logger)
+	if histErr != nil {
+		logger.Error("打开历史库失败，历史功能不可用", "error", histErr)
+	}
+	histStore = history.New(histDB)
+	histStore.Configure(settingsMgr.Get().History)
+	store.SetRecorder(histStore)
+
 	appService := service.NewAppService(paths, logger)
 	libraryService := service.NewLibraryService(store, tasks, logger)
 	tagService := service.NewTagService(store, tasks, logger)
@@ -85,6 +106,7 @@ func main() {
 	// 在线源在启动时就按设置配置好一次：否则第一次搜索会用到构造函数里的
 	// 默认超时与并发，用户改过的值要等到下次改设置才生效。
 	matchService := service.NewMatchService(store, match.New(provider.DefaultRegistry()), settingsMgr, tasks, logger)
+	historyService := service.NewHistoryService(store, histStore, settingsMgr, logger)
 
 	app = application.New(application.Options{
 		Name:        platform.ProductName,
@@ -97,6 +119,7 @@ func main() {
 			application.NewService(mediaService),
 			application.NewService(settingsService),
 			application.NewService(matchService),
+			application.NewService(historyService),
 			application.NewService(systemService),
 		},
 		Assets: application.AssetOptions{
@@ -135,6 +158,9 @@ func main() {
 	tasks.CancelAll()
 	if err := store.Close(); err != nil {
 		logger.Warn("属性缓存落盘失败", "error", err)
+	}
+	if err := histStore.Close(); err != nil {
+		logger.Warn("历史库关闭失败", "error", err)
 	}
 
 	if runErr != nil {

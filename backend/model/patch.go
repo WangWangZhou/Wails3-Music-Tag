@@ -97,3 +97,32 @@ type BatchResult struct {
 	DirtyCount int        `json:"dirtyCount"`
 	Skipped    []SkipItem `json:"skipped"`
 }
+
+// FullPatch 把一整套字段转成"每个字段都要写"的补丁。
+//
+// 历史还原必须用它而不是只补非空值：快照里空着的字段意味着
+// "当时没有这个标签"，还原时也要把它清掉，否则用户会得到
+// "旧标题+新专辑"这种两边都不是的混合状态。
+func FullPatch(t TagFields) FieldPatch {
+	p := FieldPatch{
+		Title:       &t.Title,
+		Artist:      &t.Artist,
+		Album:       &t.Album,
+		AlbumArtist: &t.AlbumArtist,
+		Composer:    &t.Composer,
+		Genre:       &t.Genre,
+		Comment:     &t.Comment,
+		Year:        &t.Year,
+		TrackNumber: &t.TrackNumber,
+		TrackTotal:  &t.TrackTotal,
+		DiscNumber:  &t.DiscNumber,
+		DiscTotal:   &t.DiscTotal,
+	}
+	return p
+}
+
+// HistoryPage 是历史批次的分页结果。
+type HistoryPage struct {
+	Items []HistoryBatch `json:"items"`
+	Total int            `json:"total"`
+}

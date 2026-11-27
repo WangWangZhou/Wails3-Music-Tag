@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from "vue-router";
 
+import HistoryView from "@/views/HistoryView.vue";
 import LibraryView from "@/views/LibraryView.vue";
 import MatchQueueView from "@/views/MatchQueueView.vue";
 import SettingsView from "@/views/SettingsView.vue";
@@ -11,6 +12,7 @@ const routes = [
   { path: "/", redirect: "/library" },
   { path: "/library", name: "library", component: LibraryView },
   { path: "/match", name: "match", component: MatchQueueView },
+  { path: "/history", name: "history", component: HistoryView },
   { path: "/settings", name: "settings", component: SettingsView },
   { path: "/:pathMatch(.*)*", redirect: "/library" },
 ];

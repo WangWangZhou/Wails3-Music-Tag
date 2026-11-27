@@ -96,6 +96,11 @@ type Store struct {
 	snaps   map[string]*snapshot
 	snapSeq []string
 
+	// recorder 在写盘前接收"原样"，用于历史还原。
+	// 为 nil 时整套快照逻辑都不执行，连一次额外的文件解析都不会发生。
+	recMu    sync.RWMutex
+	recorder Recorder
+
 	// probeMu 保证同一时刻只有一次全量补探测，避免用户连点排序时并行跑十遍。
 	probeMu sync.Mutex
 	// detailMu 串行化单条详情读取，防止同一行被快速来回点选时重复解析。
@@ -110,6 +115,39 @@ func NewStore(cachePath string, logger *slog.Logger) *Store {
 		logger: logger,
 		snaps:  make(map[string]*snapshot),
 	}
+}
+
+// Recorder 在写盘前接收"原样"快照。
+//
+// 用接口而不是直接依赖 history 包：library 是最底层，让它反过来
+// 依赖 history（进而依赖 SQLite）会让"不装历史也要能编辑"变成空话。
+type Recorder interface {
+	Record(entries []model.HistoryEntry, op, note string) int64
+}
+
+// SetRecorder 注入历史记录器。传 nil 表示关闭快照。
+func (s *Store) SetRecorder(r Recorder) {
+	s.recMu.Lock()
+	s.recorder = r
+	s.recMu.Unlock()
+}
+
+func (s *Store) rec() Recorder {
+	s.recMu.RLock()
+	defer s.recMu.RUnlock()
+	return s.recorder
+}
+
+// FindByPath 按路径找曲目，供历史还原使用：
+// 历史里存的是路径，而路径可能被重命名过，找不到时要如实报告。
+func (s *Store) FindByPath(path string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	it, ok := s.byPath[pathKey(path)]
+	if !ok {
+		return "", false
+	}
+	return it.id, true
 }
 
 // pathKey 统一路径比较口径。Windows 文件系统大小写不敏感，

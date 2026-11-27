@@ -90,6 +90,7 @@ onMounted(async () => {
           {{ t("nav.match") }}
           <span v-if="match.queueRemaining" class="nav-count">{{ match.queueRemaining }}</span>
         </RouterLink>
+        <RouterLink to="/history" class="nav-item">{{ t("nav.history") }}</RouterLink>
         <RouterLink to="/settings" class="nav-item">{{ t("nav.settings") }}</RouterLink>
       </nav>
 
