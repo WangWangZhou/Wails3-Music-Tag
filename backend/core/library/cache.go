@@ -69,6 +69,35 @@ func (c *ProbeCache) Put(key string, size, mtime int64, props model.AudioProps) 
 	c.dirty = true
 }
 
+// Move 在文件改名后迁移缓存键。
+// 不迁移的话，改名会让这首歌在下次扫描时重新解析一遍属性，
+// 而且旧键会永久留在 JSON 里成为垃圾。
+func (c *ProbeCache) Move(oldKey, newKey string) {
+	if oldKey == newKey {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[oldKey]
+	if !ok {
+		return
+	}
+	delete(c.entries, oldKey)
+	c.entries[newKey] = e
+	c.dirty = true
+}
+
+// Delete 移除一个缓存键。
+func (c *ProbeCache) Delete(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.entries[key]; !ok {
+		return
+	}
+	delete(c.entries, key)
+	c.dirty = true
+}
+
 // Save 落盘。先写临时文件再 rename，避免进程被杀时留下半个 JSON。
 func (c *ProbeCache) Save() error {
 	c.mu.Lock()

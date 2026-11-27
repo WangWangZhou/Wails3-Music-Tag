@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+import BatchEditDialog from "@/components/BatchEditDialog.vue";
+import RenameDialog from "@/components/RenameDialog.vue";
 import TrackTable from "@/components/TrackTable.vue";
 import TagEditor from "@/components/TagEditor.vue";
 import { useLibraryStore } from "@/stores/library";
@@ -10,6 +12,11 @@ const { t } = useI18n();
 const store = useLibraryStore();
 
 const keywordInput = ref("");
+const batchOpen = ref(false);
+const renameOpen = ref(false);
+// savePreview 非空时显示确认条：先让用户看到"将写入几条、跳过几条"，
+// 再决定是否落盘。批量保存是少数不可撤销的操作。
+const savePreview = ref(null);
 let debounceTimer = null;
 
 const formats = [
@@ -43,6 +50,22 @@ onBeforeUnmount(() => {
   if (debounceTimer) clearTimeout(debounceTimer);
   store.unbindEvents();
 });
+
+async function requestSave() {
+  const res = await store.previewSave();
+  if (!res) return;
+  if ((res.willWrite ?? []).length === 0) {
+    store.error = t("lib.nothingToSave");
+    return;
+  }
+  savePreview.value = res;
+}
+
+async function confirmSave() {
+  const ids = (savePreview.value?.willWrite ?? []).map((track) => track.id);
+  savePreview.value = null;
+  if (ids.length > 0) await store.saveIds(ids);
+}
 </script>
 
 <template>
@@ -58,6 +81,19 @@ onBeforeUnmount(() => {
           </button>
           <button class="button" :disabled="store.selected.length === 0" @click="store.removeSelected()">
             {{ t("lib.remove") }}
+          </button>
+          <button class="button" :disabled="store.selected.length === 0" @click="batchOpen = true">
+            {{ t("batch.open") }}
+          </button>
+          <button class="button" :disabled="store.selected.length === 0" @click="renameOpen = true">
+            {{ t("rename.open") }}
+          </button>
+          <button
+            class="button"
+            :disabled="store.selected.length === 0 || store.saving"
+            @click="requestSave"
+          >
+            {{ t("lib.saveSelected") }}
           </button>
           <button class="button" :disabled="store.total === 0" @click="store.clearLibrary()">
             {{ t("lib.clear") }}
@@ -96,6 +132,25 @@ onBeforeUnmount(() => {
       <p v-else-if="store.notice" class="banner banner-ok" @click="store.dismissNotice()">
         {{ t(store.notice.key, store.notice.params) }}
       </p>
+
+      <div v-if="savePreview" class="confirm">
+        <div class="confirm-text">
+          <strong>{{ t("lib.confirmSaveTitle") }}</strong>
+          <span>
+            {{ t("lib.confirmSaveBody", {
+              ok: savePreview.willWrite.length,
+              skip: savePreview.skipped.length,
+            }) }}
+          </span>
+          <span v-if="savePreview.skipped.length" class="confirm-reason">
+            {{ savePreview.skipped[0].reason }}
+          </span>
+        </div>
+        <div class="confirm-actions">
+          <button class="button" @click="savePreview = null">{{ t("lib.cancel") }}</button>
+          <button class="button button-primary" @click="confirmSave">{{ t("lib.confirm") }}</button>
+        </div>
+      </div>
 
       <section v-if="showEmpty" class="empty">
         <div class="empty-mark">
@@ -139,6 +194,18 @@ onBeforeUnmount(() => {
       @patch="store.patchField"
       @save="store.save"
       @discard="store.discardChanges"
+    />
+
+    <BatchEditDialog
+      :open="batchOpen"
+      :count="store.selected.length"
+      @close="batchOpen = false"
+    />
+    <RenameDialog
+      :open="renameOpen"
+      :ids="store.selected"
+      :count="store.selected.length"
+      @close="renameOpen = false"
     />
   </div>
 </template>
@@ -257,6 +324,42 @@ onBeforeUnmount(() => {
 .banner-ok {
   background: rgba(31, 145, 90, 0.08);
   color: var(--ok);
+}
+
+.confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.confirm-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.confirm-text strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.confirm-reason {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .empty {

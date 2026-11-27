@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { Events } from "@wailsio/runtime";
-import { LibraryService, SystemService, TagService } from "@backend/service";
+import { LibraryService, MediaService, RenameService, SystemService, TagService } from "@backend/service";
 import { TaskDone, TaskProgress } from "@events";
 
 import { describeError } from "@/utils/error";
@@ -40,6 +40,12 @@ export const useLibraryStore = defineStore("library", {
     task: null,
     error: "",
     notice: null,
+
+    // 封面与歌词按需加载：列表不携带，只有展开编辑面板时才拉取。
+    cover: null,
+    coverLoading: false,
+    lyrics: null,
+    lyricsLoading: false,
   }),
 
   getters: {
@@ -361,6 +367,248 @@ export const useLibraryStore = defineStore("library", {
 
     dismissError() {
       this.error = "";
+    },
+
+    // ---------- M3 批量编辑与重命名 ----------
+
+    // applyDetail 把后端返回的详情同步到面板与列表行。
+    // 后端写盘后会回读磁盘，界面必须以返回值为准，不能沿用本地输入值。
+    applyDetail(detail) {
+      if (!detail) return;
+      this.detail = detail;
+      this.mergeRow(detail.track);
+    },
+
+    async applyBatchPatch(patch) {
+      if (this.selected.length === 0) return null;
+      this.error = "";
+      try {
+        const res = await TagService.SetFields([...this.selected], patch);
+        (res?.items ?? []).forEach((track) => this.mergeRow(track));
+        if (res?.skipped?.length) {
+          this.error = `${res.skipped.length} 条未能应用：${res.skipped[0].reason}`;
+        }
+        this.stats.dirtyCount = res?.dirtyCount ?? this.stats.dirtyCount;
+        if (this.activeId) await this.openDetail(this.activeId);
+        return res;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    async clearBatchFields(fields) {
+      if (this.selected.length === 0) return null;
+      this.error = "";
+      try {
+        const res = await TagService.ClearFields([...this.selected], fields);
+        (res?.items ?? []).forEach((track) => this.mergeRow(track));
+        this.stats.dirtyCount = res?.dirtyCount ?? this.stats.dirtyCount;
+        if (this.activeId) await this.openDetail(this.activeId);
+        return res;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    async previewSave(ids = this.selected) {
+      try {
+        return await TagService.PreviewSave([...ids]);
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    // saveIds 是唯一的批量落盘入口。返回报告由调用方决定怎么展示，
+    // 但列表与统计必须在这里刷新，否则界面会显示已保存却仍有脏标记。
+    async saveIds(ids = this.selected) {
+      if (ids.length === 0 || this.saving) return null;
+      this.saving = true;
+      this.error = "";
+      try {
+        const report = await TagService.SaveTracks([...ids], {
+          id3Version: "",
+          keepMtime: true,
+        });
+        if (report?.failed > 0) {
+          const first = report.errors?.[0];
+          this.error = `${report.failed} 条保存失败：${first?.reason ?? ""}`;
+        } else {
+          this.notice = { key: "lib.saveDone", params: { ok: report?.ok ?? 0, failed: 0 } };
+        }
+        await this.reload();
+        if (this.activeId) await this.openDetail(this.activeId);
+        return report;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    async previewRename(req) {
+      try {
+        return await RenameService.PreviewRename(req);
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    async applyRename(req) {
+      try {
+        const report = await RenameService.ApplyRename(req);
+        await this.reload();
+        if (this.activeId) await this.openDetail(this.activeId);
+        return report;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    async previewParse(req) {
+      try {
+        return await RenameService.PreviewParse(req);
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    async applyParse(req) {
+      try {
+        const res = await RenameService.ApplyParse(req);
+        (res?.items ?? []).forEach((track) => this.mergeRow(track));
+        if (this.activeId) await this.openDetail(this.activeId);
+        return res;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    // ---------- M4 封面与歌词 ----------
+
+    async loadCover(id = this.activeId) {
+      if (!id) return;
+      this.coverLoading = true;
+      try {
+        this.cover = await MediaService.GetCover(id);
+      } catch {
+        // 没有封面是常态，不该在界面上报错。
+        this.cover = null;
+      } finally {
+        this.coverLoading = false;
+      }
+    },
+
+    async pickAndSetCover(id = this.activeId) {
+      if (!id) return;
+      try {
+        const path = await SystemService.OpenFileWithFilter("选择封面图片", "*.jpg;*.jpeg;*.png");
+        if (!path) return;
+        this.coverLoading = true;
+        this.applyDetail(await MediaService.SetCoverFromFile(id, path));
+        await this.loadCover(id);
+      } catch (err) {
+        this.error = describeError(err);
+      } finally {
+        this.coverLoading = false;
+      }
+    },
+
+    async removeCover(id = this.activeId) {
+      if (!id) return;
+      try {
+        this.applyDetail(await MediaService.RemoveCover(id));
+        this.cover = null;
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    async exportCover(id = this.activeId, fileName = "cover.jpg") {
+      if (!id) return;
+      try {
+        const target = await SystemService.SaveFileDialog("导出封面", fileName, "*.jpg;*.png");
+        if (!target) return;
+        await MediaService.ExportCover(id, target);
+        this.notice = { key: "media.coverExported", params: { path: target } };
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    async loadLyrics(id = this.activeId) {
+      if (!id) return;
+      this.lyricsLoading = true;
+      try {
+        this.lyrics = await MediaService.GetLyrics(id);
+      } catch {
+        this.lyrics = { text: "", timed: false, source: "" };
+      } finally {
+        this.lyricsLoading = false;
+      }
+    },
+
+    async saveLyrics(text, id = this.activeId) {
+      if (!id) return;
+      try {
+        this.applyDetail(await MediaService.SetLyrics(id, text));
+        this.lyrics = { ...(this.lyrics ?? {}), text, timed: /\d+:\d+/.test(text) };
+        this.notice = { key: "media.lyricsSaved", params: {} };
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    // importLyrics 只读取并解码，不写盘：用户要先看到内容确认没有乱码。
+    async importLyrics(id = this.activeId) {
+      if (!id) return null;
+      try {
+        const path = await SystemService.OpenFileWithFilter("导入 LRC 歌词", "*.lrc;*.txt");
+        if (!path) return null;
+        const res = await MediaService.ImportLyricsFile(id, path);
+        this.lyrics = res;
+        return res;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    async exportLyrics(encoding = "utf-8", id = this.activeId, fileName = "lyrics.lrc") {
+      if (!id) return;
+      try {
+        const target = await SystemService.SaveFileDialog("导出歌词", fileName, "*.lrc");
+        if (!target) return;
+        await MediaService.ExportLyrics(id, target, encoding);
+        this.notice = { key: "media.lyricsExported", params: { path: target } };
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    async cleanLyrics(text, ops) {
+      try {
+        return await MediaService.CleanLyrics(text, ops);
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    async offsetLyrics(text, ms) {
+      try {
+        return await MediaService.OffsetLyrics(text, ms);
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
     },
   },
 });

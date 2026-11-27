@@ -73,7 +73,6 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 	path := it.path
 	fields := it.tags
 	dirty := it.dirty
-	props := it.props
 	s.mu.RUnlock()
 
 	if !dirty {
@@ -89,7 +88,19 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 		return nil, err
 	}
 
+	s.refreshAfterWrite(it, path)
+
+	return s.detailOf(id)
+}
+
+// refreshAfterWrite 在写盘成功后同步内存状态。
+//
+// 回读磁盘而不是直接用内存值：标签库可能对字段做了归一化
+// （例如年份写法、音轨号补零），不回读就会出现"界面显示的"
+// 与"文件里的"不一致。
+func (s *Store) refreshAfterWrite(it *item, path string) {
 	doc, readErr := tag.Read(path)
+
 	s.mu.Lock()
 	if readErr == nil {
 		it.tags = doc.Fields
@@ -97,6 +108,7 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 		it.tagsRead = true
 	}
 	it.dirty = false
+	props := it.props
 	if fi, statErr := os.Stat(path); statErr == nil {
 		it.size = fi.Size()
 		it.mtime = fi.ModTime().UnixMilli()
@@ -108,8 +120,6 @@ func (s *Store) SaveOne(id string, opts model.SaveOptions) (*model.TrackDetail, 
 	}
 	s.invalidateSnapshotsLocked()
 	s.mu.Unlock()
-
-	return s.detailOf(id)
 }
 
 // SaveMany 批量保存。单条失败不中断，全部结束后给出汇总。
@@ -160,6 +170,35 @@ func (s *Store) detailOf(id string) (*model.TrackDetail, error) {
 		Capabilities: tag.CapabilitiesOf(it.format),
 		Warnings:     []string{},
 	}, nil
+}
+
+// Writable 检查文件当前是否可以写入。
+//
+// 只读文件与被独占打开的文件都会在这里暴露出来。提前检查的意义在于
+// 让用户在"确认写入 100 条"之前就看见哪几条写不了，而不是等到
+// 进度条跑到一半才收获一堆失败。
+func (s *Store) Writable(id string) error {
+	it := s.item(id)
+	if it == nil {
+		return model.NewError(model.CodeNotFound, id, "曲目已不在列表中")
+	}
+	s.mu.RLock()
+	path := it.path
+	s.mu.RUnlock()
+
+	// 用 O_WRONLY 打开而不截断：既验证权限，也不会破坏文件内容。
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return model.WrapError(model.CodeReadOnly, path, "文件只读或没有写入权限", err)
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return model.WrapError(model.CodeNotFound, path, "文件已不存在", err)
+		}
+		return model.WrapError(model.CodeLocked, path, "文件可能正被其它程序占用", err).
+			WithHint("请关闭正在播放或扫描该文件的程序后重试")
+	}
+	return f.Close()
 }
 
 // ReloadTags 丢弃内存中的标签，下次访问时重新从磁盘读取。

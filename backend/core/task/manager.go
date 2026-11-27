@@ -16,10 +16,25 @@ import (
 
 // 任务种类。同一时刻同一种类只允许一个实例，避免扫描与保存在同一批文件上打架。
 const (
-	KindScan  = "scan"
-	KindProbe = "probe"
-	KindSave  = "save"
+	KindScan   = "scan"
+	KindProbe  = "probe"
+	KindTags   = "tags"
+	KindSave   = "save"
+	KindRename = "rename"
 )
+
+// groupOf 把会互相破坏的任务归为一组。
+//
+// 保存与重命名都会动同一批文件的路径或内容：一边写临时文件、
+// 一边把源文件改名，结果可能是临时文件写到了旧路径、rename 却找不到源。
+// 二者必须互斥，而扫描与它们可以并行（只读）。
+func groupOf(kind string) string {
+	switch kind {
+	case KindSave, KindRename:
+		return "write"
+	}
+	return kind
+}
 
 // Emitter 是事件出口，签名与 Wails 的 Emit 保持一致以便直接注入。
 type Emitter func(name string, payload any)
@@ -76,8 +91,11 @@ func (e *ErrBusy) Error() string {
 func (m *Manager) Begin(kind string, total int) (*Handle, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if id, ok := m.active[kind]; ok {
-		return nil, &ErrBusy{Kind: kind, TaskID: id}
+	group := groupOf(kind)
+	for activeKind, id := range m.active {
+		if groupOf(activeKind) == group {
+			return nil, &ErrBusy{Kind: activeKind, TaskID: id}
+		}
 	}
 
 	id := fmt.Sprintf("%s-%d", kind, m.seq.Add(1))

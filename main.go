@@ -65,6 +65,8 @@ func main() {
 	appService := service.NewAppService(paths, logger)
 	libraryService := service.NewLibraryService(store, tasks, logger)
 	tagService := service.NewTagService(store, tasks, logger)
+	renameService := service.NewRenameService(store, tasks, logger)
+	mediaService := service.NewMediaService(store, logger)
 	systemService := service.NewSystemService(func() *application.App { return app })
 
 	app = application.New(application.Options{
@@ -74,6 +76,8 @@ func main() {
 			application.NewService(appService),
 			application.NewService(libraryService),
 			application.NewService(tagService),
+			application.NewService(renameService),
+			application.NewService(mediaService),
 			application.NewService(systemService),
 		},
 		Assets: application.AssetOptions{

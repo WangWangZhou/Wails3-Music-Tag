@@ -13,9 +13,31 @@ import (
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
 )
 
-// Write 是唯一写盘入口：复制 -> 写标签 -> 校验 -> 原子替换。
-// 任何一步失败都不会动原文件。
+// Request 是一次写入的完整意图。
+//
+// 字段、封面、歌词放在同一个请求里，是为了只重写一次文件：
+// 分三次写就是三次"复制整文件 + 原子替换"，对上百 MB 的无损文件
+// 意味着三倍耗时和三倍的窗口期风险。
+//
+// 指针为 nil 表示"不动这一项"。这是必须的语义：只改封面时
+// 如果顺带把 Fields 写一遍，而 Fields 来自未加载的内存零值，
+// 用户会看到"我只换了张图，标签全没了"。
+type Request struct {
+	Fields  model.TagFields
+	Cover   *CoverAction
+	Lyrics  *LyricsUpdate
+	Options Options
+}
+
+// Write 只写标签字段，保留封面与歌词。
+// 保留是库的默认行为（逐键/逐帧写入），不需要额外处理。
 func Write(path string, fields model.TagFields, opts Options) error {
+	return WriteAll(path, Request{Fields: fields, Options: opts})
+}
+
+// WriteAll 是唯一写盘入口：复制 -> 写 -> 校验 -> 原子替换。
+// 任何一步失败都不会动原文件。
+func WriteAll(path string, req Request) error {
 	format, err := audio.Sniff(path)
 	if err != nil {
 		return model.WrapError(model.CodeUnsupportedFormat, path, "无法识别文件格式", err)
@@ -24,17 +46,30 @@ func Write(path string, fields model.TagFields, opts Options) error {
 	if !cap.Writable {
 		return model.NewError(model.CodeUnsupported, path, cap.Reason)
 	}
+	if req.Cover != nil && !cap.CoverWritable {
+		return model.NewError(model.CodeUnsupported, path, "该格式暂不支持写入封面")
+	}
 
 	// 写前属性快照，用于事后确认音频区没被改坏。探测失败不算错误，
 	// 只是少了一道校验。
 	before, probeErr := audio.Probe(path)
 
-	return atomicReplace(path, opts.KeepMtime, func(tmp string) error {
-		if err := writeFormat(tmp, format, fields, opts); err != nil {
+	return atomicReplace(path, req.Options.KeepMtime, func(tmp string) error {
+		if err := writeFormat(tmp, format, req); err != nil {
 			return err
 		}
-		if err := verifyFields(tmp, fields); err != nil {
+		if err := verifyFields(tmp, req.Fields); err != nil {
 			return err
+		}
+		if req.Lyrics != nil {
+			if err := verifyLyrics(tmp, req.Lyrics.Text); err != nil {
+				return err
+			}
+		}
+		if req.Cover != nil {
+			if err := verifyCover(tmp, *req.Cover); err != nil {
+				return err
+			}
 		}
 		if probeErr == nil && before.Probed {
 			after, err := audio.Probe(tmp)
@@ -47,19 +82,20 @@ func Write(path string, fields model.TagFields, opts Options) error {
 	})
 }
 
-func writeFormat(path string, format model.AudioFormat, f model.TagFields, opts Options) error {
+func writeFormat(path string, format model.AudioFormat, req Request) error {
 	switch format {
 	case model.FormatMP3:
-		return writeMP3(path, f, opts)
+		return writeMP3(path, req)
 	case model.FormatFLAC:
-		return writeFLAC(path, f)
+		return writeFLAC(path, req)
 	case model.FormatM4A:
-		return writeMP4(path, f)
+		return writeMP4(path, req)
 	}
 	return model.NewError(model.CodeUnsupported, path, "该格式暂不支持写入")
 }
 
-func writeMP3(path string, f model.TagFields, opts Options) error {
+func writeMP3(path string, req Request) error {
+	f := req.Fields
 	t, err := id3v2.ReadFile(path)
 	if err != nil && !errors.Is(err, id3v2.ErrNoTag) {
 		return model.WrapError(model.CodeCorrupted, path, "ID3 标签解析失败，为避免损坏已停止写入", err)
@@ -69,7 +105,7 @@ func writeMP3(path string, f model.TagFields, opts Options) error {
 		// 老旧车机与播放器对 2.4 支持普遍较差。
 		t = &id3v2.Tag{Version: id3v2.V23, Padding: 2048}
 	}
-	switch opts.ID3Version {
+	switch req.Options.ID3Version {
 	case "2.3":
 		t.Version = id3v2.V23
 	case "2.4":
@@ -106,6 +142,13 @@ func writeMP3(path string, f model.TagFields, opts Options) error {
 
 	setID3Comment(t, f.Comment)
 
+	if req.Cover != nil {
+		applyCoverMP3(t, *req.Cover)
+	}
+	if req.Lyrics != nil {
+		applyLyricsMP3(t, *req.Lyrics)
+	}
+
 	if err := t.WriteFile(path); err != nil {
 		return model.WrapError(model.CodeInternal, path, "写入 ID3 标签失败", err)
 	}
@@ -138,7 +181,8 @@ func setID3Comment(t *id3v2.Tag, text string) {
 	})
 }
 
-func writeFLAC(path string, f model.TagFields) error {
+func writeFLAC(path string, req Request) error {
+	f := req.Fields
 	fl, err := flac.ReadFile(path)
 	if err != nil {
 		return model.WrapError(model.CodeCorrupted, path, "FLAC 元数据解析失败，为避免损坏已停止写入", err)
@@ -178,13 +222,22 @@ func writeFLAC(path string, f model.TagFields) error {
 	vc.Set("COMMENT", f.Comment)
 	vc.Set("DESCRIPTION", f.Comment)
 
+	if req.Cover != nil {
+		// 封面是独立的 PICTURE 块，与 Vorbis Comment 互不影响。
+		applyCoverFLAC(fl, *req.Cover)
+	}
+	if req.Lyrics != nil {
+		applyLyricsFLAC(fl, *req.Lyrics)
+	}
+
 	if err := fl.WriteFile(path); err != nil {
 		return model.WrapError(model.CodeInternal, path, "写入 FLAC 标签失败", err)
 	}
 	return nil
 }
 
-func writeMP4(path string, f model.TagFields) error {
+func writeMP4(path string, req Request) error {
+	f := req.Fields
 	m, err := mp4.Read(path)
 	if err != nil {
 		return model.WrapError(model.CodeCorrupted, path, "MP4 元数据解析失败，为避免损坏已停止写入", err)
@@ -212,6 +265,13 @@ func writeMP4(path string, f model.TagFields) error {
 		m.Tag.SetDisc(clamp16(f.DiscNumber), clamp16(f.DiscTotal))
 	}
 
+	if req.Cover != nil {
+		applyCoverMP4(m, *req.Cover)
+	}
+	if req.Lyrics != nil {
+		applyLyricsMP4(m, *req.Lyrics)
+	}
+
 	if err := m.WriteFile(path); err != nil {
 		if strings.Contains(err.Error(), "no udta") {
 			return model.NewError(model.CodeUnsupported, path, "该 MP4 没有元数据区，当前版本无法为其新建标签").
@@ -234,7 +294,7 @@ func verifyFields(path string, want model.TagFields) error {
 		return model.WrapError(model.CodeInternal, path, "写入后无法重新读取，已放弃替换", err)
 	}
 	got := doc.Fields
-	mismatch := func(name string, a, b any) error {
+	mismatch := func(name string) error {
 		return model.NewError(model.CodeInternal, path, "写入校验失败："+name+" 未生效").
 			WithHint("该文件的标签区结构可能不受支持，原文件未被修改")
 	}
@@ -253,7 +313,7 @@ func verifyFields(path string, want model.TagFields) error {
 	}
 	for _, p := range pairs {
 		if p.a != p.b {
-			return mismatch(p.name, p.a, p.b)
+			return mismatch(p.name)
 		}
 	}
 	ints := []struct {
@@ -269,10 +329,48 @@ func verifyFields(path string, want model.TagFields) error {
 	}
 	for _, p := range ints {
 		if p.a != p.b {
-			return mismatch(p.name, p.a, p.b)
+			return mismatch(p.name)
 		}
 	}
 	return nil
+}
+
+// verifyLyrics 校验歌词是否真的写进去了。
+// 歌词与标签字段是两条独立的写入路径，字段校验通过不代表歌词也成功。
+func verifyLyrics(path, want string) error {
+	got, err := ReadLyrics(path)
+	if err != nil {
+		return model.WrapError(model.CodeInternal, path, "写入后无法读取歌词，已放弃替换", err)
+	}
+	if strings.TrimSpace(got.Text) != strings.TrimSpace(want) {
+		return model.NewError(model.CodeInternal, path, "写入校验失败：歌词未生效").
+			WithHint("该文件的歌词区结构可能不受支持，原文件未被修改")
+	}
+	return nil
+}
+
+// verifyCover 校验封面数量与大小是否符合预期。
+func verifyCover(path string, want CoverAction) error {
+	doc, err := Read(path)
+	if err != nil {
+		return model.WrapError(model.CodeInternal, path, "写入后无法读取封面，已放弃替换", err)
+	}
+	if want.Remove || len(want.Data) == 0 {
+		for _, p := range doc.Pictures {
+			if want.Type == 0 || p.Type == want.Type {
+				return model.NewError(model.CodeInternal, path, "写入校验失败：封面未被移除").
+					WithHint("原文件未被修改")
+			}
+		}
+		return nil
+	}
+	for _, p := range doc.Pictures {
+		if p.Size == len(want.Data) {
+			return nil
+		}
+	}
+	return model.NewError(model.CodeInternal, path, "写入校验失败：封面未生效").
+		WithHint("原文件未被修改")
 }
 
 // sameAudio 只比对能代表"音频内容"的参数。时长误差容忍 50ms，

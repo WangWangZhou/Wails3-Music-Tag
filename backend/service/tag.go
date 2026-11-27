@@ -31,10 +31,17 @@ func (s *TagService) GetTags(id string) (*model.TrackDetail, error) {
 }
 
 // SetFields 批量把补丁应用到内存。ids 只有一个时就是单文件编辑。
+//
+// 多选时先并发预读标签：ApplyPatch 内部是同步读盘的，
+// 直接循环 500 条会变成 500 次串行 IO 且没有进度，界面会静默卡住。
 func (s *TagService) SetFields(ids []string, patch model.FieldPatch) (*model.BatchResult, error) {
 	if len(ids) == 0 {
 		return nil, model.NewError(model.CodeInvalidInput, "", "没有选中任何曲目")
 	}
+	if len(ids) > 1 {
+		s.loadTags(ids)
+	}
+
 	res := &model.BatchResult{Items: make([]model.Track, 0, len(ids)), Skipped: []model.SkipItem{}}
 	for _, id := range ids {
 		_, dirty, err := s.store.ApplyPatch(id, patch)
@@ -48,6 +55,19 @@ func (s *TagService) SetFields(ids []string, patch model.FieldPatch) (*model.Bat
 		}
 	}
 	return res, nil
+}
+
+// loadTags 尽力而为地预读，失败不阻断编辑：
+// 读不出来的条目会在 ApplyPatch 里再次失败并进入 Skipped，用户仍能看到完整结果。
+func (s *TagService) loadTags(ids []string) {
+	h, err := s.tasks.Begin(task.KindTags, len(ids))
+	if err != nil {
+		// 已有读标签任务在跑，直接等它是没有意义的（绑定调用是同步的），
+		// 退回逐条读取，慢一点但不影响正确性。
+		return
+	}
+	defer h.Finish(model.TaskStatusDone, "")
+	s.store.LoadTags(h.Context(), ids, h)
 }
 
 // ClearFields 显式清空指定字段。
@@ -77,6 +97,17 @@ func (s *TagService) PreviewSave(ids []string) (*model.PreviewSave, error) {
 		}
 		if cap := tag.CapabilitiesOf(track.Format); !cap.Writable {
 			out.Skipped = append(out.Skipped, model.SkipItem{ID: id, Path: track.Path, Reason: cap.Reason})
+			continue
+		}
+		// 只读与占用必须在预检里暴露，否则用户确认"写入 100 条"之后
+		// 才会在进度条中途收获一堆失败。
+		if err := s.store.Writable(id); err != nil {
+			reason := err.Error()
+			var appErr *model.AppError
+			if errors.As(err, &appErr) {
+				reason = appErr.Reason
+			}
+			out.Skipped = append(out.Skipped, model.SkipItem{ID: id, Path: track.Path, Reason: reason})
 			continue
 		}
 		out.WillWrite = append(out.WillWrite, track)

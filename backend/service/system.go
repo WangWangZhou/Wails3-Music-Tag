@@ -1,7 +1,9 @@
 package service
 
 import (
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -41,6 +43,57 @@ func (s *SystemService) OpenFilesDialog() ([]string, error) {
 		return nil, model.WrapError(model.CodeInternal, "", "打开文件对话框失败", err)
 	}
 	return paths, nil
+}
+
+// OpenFileWithFilter 选择单个任意类型文件，用于导入 LRC 或封面图。
+// pattern 用 ";" 分隔，各平台实现会取自己认识的形式。
+func (s *SystemService) OpenFileWithFilter(title, pattern string) (string, error) {
+	app := s.getApp()
+	if app == nil {
+		return "", model.NewError(model.CodeInternal, "", "应用尚未初始化")
+	}
+	path, err := app.Dialog.OpenFile().
+		SetTitle(title).
+		CanChooseFiles(true).
+		CanChooseDirectories(false).
+		AddFilter(title, pattern).
+		PromptForSingleSelection()
+	if err != nil {
+		return "", model.WrapError(model.CodeInternal, "", "打开文件对话框失败", err)
+	}
+	return path, nil
+}
+
+// SaveFileDialog 让用户选择保存位置。
+// defaultName 是预填的文件名，导出封面与歌词时用它带上"艺术家 - 专辑"。
+func (s *SystemService) SaveFileDialog(title, defaultName, pattern string) (string, error) {
+	app := s.getApp()
+	if app == nil {
+		return "", model.NewError(model.CodeInternal, "", "应用尚未初始化")
+	}
+	path, err := app.Dialog.SaveFile().
+		SetMessage(title).
+		SetFilename(defaultName).
+		AddFilter(title, pattern).
+		CanCreateDirectories(true).
+		PromptForSingleSelection()
+	if err != nil {
+		return "", model.WrapError(model.CodeInternal, "", "打开保存对话框失败", err)
+	}
+	// 用户在对话框里没写扩展名时补上，否则导出的文件双击打不开。
+	if path != "" && !strings.Contains(strings.ToLower(filepath.Base(path)), ".") {
+		if ext := firstExt(pattern); ext != "" {
+			path += ext
+		}
+	}
+	return path, nil
+}
+
+// firstExt 从 "*.jpg;*.png" 里取第一个扩展名。
+func firstExt(pattern string) string {
+	p := strings.TrimSpace(strings.Split(pattern, ";")[0])
+	p = strings.TrimPrefix(p, "*")
+	return p
 }
 
 // OpenDirectoryDialog 选择文件夹并递归导入。

@@ -1,6 +1,10 @@
 <script setup>
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+
+import CoverPanel from "@/components/CoverPanel.vue";
+import LyricsPanel from "@/components/LyricsPanel.vue";
+import { useLibraryStore } from "@/stores/library";
 
 const props = defineProps({
   detail: { type: Object, default: null },
@@ -10,6 +14,9 @@ const props = defineProps({
 
 const emit = defineEmits(["patch", "save", "discard"]);
 const { t } = useI18n();
+const store = useLibraryStore();
+
+const tab = ref("tag");
 
 const form = reactive({
   title: "",
@@ -38,11 +45,37 @@ watch(
   { immediate: true, deep: false }
 );
 
+// 换歌时清掉上一首的封面与歌词，否则会短暂显示错的内容。
+watch(
+  () => props.detail?.track?.id,
+  (id) => {
+    store.cover = null;
+    store.lyrics = null;
+    if (!id) return;
+    if (tab.value === "cover") store.loadCover(id);
+    if (tab.value === "lyrics") store.loadLyrics(id);
+  }
+);
+
+// 切到封面/歌词页才加载：这两项都要读一次文件，不应随选中立即发生。
+watch(tab, (value) => {
+  const id = props.detail?.track?.id;
+  if (!id) return;
+  if (value === "cover" && !store.cover) store.loadCover(id);
+  if (value === "lyrics" && !store.lyrics) store.loadLyrics(id);
+});
+
 const track = computed(() => props.detail?.track ?? null);
 const caps = computed(() => props.detail?.capabilities ?? { writable: false });
 const pictures = computed(() => props.detail?.pictures ?? []);
 const warnings = computed(() => props.detail?.warnings ?? []);
 const dirty = computed(() => Boolean(track.value?.dirty));
+
+const tabs = computed(() => [
+  { key: "tag", label: t("lib.tabTags") },
+  { key: "cover", label: t("lib.cover") },
+  { key: "lyrics", label: t("lyrics.title") },
+]);
 
 function onText(field, event) {
   emit("patch", field, event.target.value);
@@ -99,7 +132,20 @@ function formatSize(bytes) {
       <p class="muted">{{ t("footer.busy") }}…</p>
     </div>
 
-    <div v-else class="form">
+    <div v-else class="body">
+      <nav class="tabs">
+        <button
+          v-for="item in tabs"
+          :key="item.key"
+          class="tab"
+          :class="{ on: tab === item.key }"
+          @click="tab = item.key"
+        >
+          {{ item.label }}
+        </button>
+      </nav>
+
+      <div v-if="tab === 'tag'" class="form">
       <div v-if="!caps.writable" class="readonly-note">
         <strong>{{ t("lib.readonly") }}</strong>
         <span>{{ caps.reason }}</span>
@@ -197,6 +243,14 @@ function formatSize(bytes) {
         <p class="warn-title">{{ t("lib.warnings") }}</p>
         <p v-for="(w, i) in warnings" :key="i" class="warn-item">{{ w }}</p>
       </div>
+      </div>
+
+      <div v-else class="panel">
+        <!-- 封面与标签是两条独立的写入路径，能力也要分别判断：
+             MP4 里能改标签却写不了封面的情况是真实存在的。 -->
+        <CoverPanel v-if="tab === 'cover'" :disabled="!caps.writable || !caps.coverWritable" />
+        <LyricsPanel v-else :disabled="!caps.writable" />
+      </div>
     </div>
   </aside>
 </template>
@@ -279,6 +333,49 @@ function formatSize(bytes) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.tab {
+  padding: 6px 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.on {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
 }
 
 .field {

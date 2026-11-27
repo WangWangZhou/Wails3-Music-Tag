@@ -151,9 +151,14 @@ func (s *Store) Detail(id string) (*model.TrackDetail, error) {
 	}
 
 	s.mu.Lock()
-	it.tags = doc.Fields
-	it.base = doc.Fields
-	it.tagsRead = true
+	// 有未保存修改时绝不覆盖内存标签：用户点了别的行又点回来，
+	// 或者反解刚写入、还没保存，再读一次盘就会把改动悄悄丢掉。
+	// 属性（时长/码率）来自音频区，与标签改动无关，可以照常刷新。
+	if !it.dirty {
+		it.tags = doc.Fields
+		it.base = doc.Fields
+		it.tagsRead = true
+	}
 	track := it.view()
 	s.mu.Unlock()
 
@@ -168,9 +173,13 @@ func (s *Store) Detail(id string) (*model.TrackDetail, error) {
 		})
 	}
 
+	s.mu.RLock()
+	current := it.tags
+	s.mu.RUnlock()
+
 	return &model.TrackDetail{
 		Track:        track,
-		Tags:         doc.Fields,
+		Tags:         current,
 		Pictures:     pictures,
 		Capabilities: doc.Capabilities,
 		Warnings:     doc.Warnings,

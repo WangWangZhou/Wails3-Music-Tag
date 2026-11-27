@@ -40,18 +40,31 @@ type Options struct {
 
 // CapabilitiesOf 返回格式的写入能力。只读格式必须显式说明原因，
 // 前端据此隐藏入口，而不是让用户点了才看到错误。
+//
+// 封面能力单独列出：M4 之后 MP3/FLAC/M4A 都能写封面，但未来若接入
+// 只能读标签的容器，界面需要能分别禁用"改标签"和"换封面"两个入口。
 func CapabilitiesOf(format model.AudioFormat) model.Capabilities {
 	switch format {
 	case model.FormatMP3:
-		return model.Capabilities{Writable: true, ID3Version: "2.4"}
+		return model.Capabilities{Writable: true, CoverWritable: true, ID3Version: "2.4"}
 	case model.FormatFLAC:
-		return model.Capabilities{Writable: true}
+		return model.Capabilities{Writable: true, CoverWritable: true}
 	case model.FormatM4A:
-		return model.Capabilities{Writable: true}
+		return model.Capabilities{Writable: true, CoverWritable: true}
 	default:
 		return model.Capabilities{
 			Writable: false,
 			Reason:   "当前版本仅支持 MP3 / FLAC / M4A 写入，该格式可查看不可修改",
 		}
 	}
+}
+
+// CapabilitiesFor 补齐"能写标签但不能写封面"这一档的说明文字，
+// 让界面不必自己拼提示。
+func CapabilitiesFor(format model.AudioFormat) model.Capabilities {
+	cap := CapabilitiesOf(format)
+	if cap.Writable && !cap.CoverWritable {
+		cap.Reason = "该格式支持修改标签，但暂不支持写入封面"
+	}
+	return cap
 }
