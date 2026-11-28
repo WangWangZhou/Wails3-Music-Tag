@@ -7,9 +7,9 @@ import { MATCH_FIELDS, useMatchStore } from "@/stores/match";
 const props = defineProps({
   open: { type: Boolean, default: false },
   trackId: { type: String, default: "" },
-  // 从标签页"网络封面/歌词"进来时直接落在媒体检索，
-  // 不让用户先搜一遍标签候选。
-  initialMedia: { type: String, default: "" },
+  // 从工具栏"图片源/歌词源/组合标签源"进来时直接落在对应模式，
+  // 不再让用户打开面板后再切一次。
+  mode: { type: String, default: "all" },
 });
 const emit = defineEmits(["close"]);
 
@@ -19,6 +19,14 @@ const store = useMatchStore();
 const track = computed(() => store.activeTrack);
 const preview = computed(() => store.preview);
 const previewFor = computed(() => preview.value?.candidate?.id || "");
+
+// 四个入口对应四种搜索模式：一次只打一类源。
+const MODES = computed(() => [
+  { key: "all", label: t("match.modeAll") },
+  { key: "tags", label: t("match.modeTags") },
+  { key: "cover", label: t("match.modeCover") },
+  { key: "lyrics", label: t("match.modeLyrics") },
+]);
 
 // 只展示"有差别"的字段：源返回空值不算差别，它不会被写入。
 const diffs = computed(() => {
@@ -45,12 +53,12 @@ const lyricsPreview = computed(() => {
 });
 
 watch(
-  () => [props.open, props.trackId, props.initialMedia],
-  async ([open, trackId, media]) => {
+  () => [props.open, props.trackId, props.mode],
+  async ([open, trackId, mode]) => {
     if (!open || !trackId) return;
     if (store.providers.length === 0) await store.loadProviders();
-    await store.openDialog(trackId);
-    if (media) await store.searchMedia(media);
+    // 一点即搜：有缓存就先显示缓存，没有缓存直接联网。
+    await store.openDialog(trackId, { mode: mode || "all", autoSearch: true });
   },
   { immediate: true }
 );
@@ -58,6 +66,11 @@ watch(
 async function close() {
   store.closeDialog();
   emit("close");
+}
+
+function switchMode(mode) {
+  if (store.mode === mode) return;
+  store.search(mode);
 }
 
 function scoreClass(score) {
@@ -82,6 +95,18 @@ function percent(score) {
           </p>
         </div>
         <div class="head-actions">
+          <div class="mode-tabs">
+            <button
+              v-for="m in MODES"
+              :key="m.key"
+              type="button"
+              class="mode"
+              :class="{ on: store.mode === m.key }"
+              @click="switchMode(m.key)"
+            >
+              {{ m.label }}
+            </button>
+          </div>
           <button class="button" :disabled="store.searching" @click="store.search()">
             {{ store.searching ? t("match.searching") : t("match.search") }}
           </button>
@@ -94,6 +119,48 @@ function percent(score) {
       </p>
 
       <div class="body">
+        <!-- 图片模式：只出图，点图即加入封面 -->
+        <template v-if="store.mode === 'cover'">
+          <p v-if="store.searching" class="empty-row">{{ t("match.searching") }}</p>
+          <p v-else-if="!store.mediaItems.length" class="empty-row">{{ t("match.noCandidate") }}</p>
+          <div v-else class="cover-grid">
+            <button
+              v-for="item in store.mediaItems"
+              :key="item.candidateId"
+              type="button"
+              class="cover-cell"
+              :title="`${item.providerName} · ${percent(item.score)}`"
+              @click="store.applyMedia(item.candidateId)"
+            >
+              <img :src="`data:${item.mime || 'image/jpeg'};base64,${item.base64}`" alt="" />
+            </button>
+          </div>
+        </template>
+
+        <!-- 歌词模式：点一条即加入歌词 -->
+        <template v-else-if="store.mode === 'lyrics'">
+          <p v-if="store.searching" class="empty-row">{{ t("match.searching") }}</p>
+          <p v-else-if="!store.mediaItems.length" class="empty-row">{{ t("match.noCandidate") }}</p>
+          <ul v-else class="lyrics-picks">
+            <li v-for="item in store.mediaItems" :key="item.candidateId">
+              <button type="button" class="lyrics-pick" @click="store.applyMedia(item.candidateId)">
+                <div class="cand-head">
+                  <span class="cand-title">{{ item.title || item.providerName }}</span>
+                  <span class="score" :class="scoreClass(item.score)">{{ percent(item.score) }}</span>
+                </div>
+                <div class="cand-meta">
+                  <span>{{ item.providerName }}</span>
+                  <span v-if="item.timed" class="tag tag-lyrics">{{ t("lyrics.timed") }}</span>
+                </div>
+                <pre class="lyrics-text small">{{ item.preview }}</pre>
+                <span class="add-text">{{ t("match.addLyrics") }}</span>
+              </button>
+            </li>
+          </ul>
+        </template>
+
+        <!-- 标签模式：候选列表 + 逐字段/封面/歌词加入 -->
+        <template v-else>
         <ul class="candidates">
           <li v-if="!store.searched" class="empty-row">{{ t("match.notSearched") }}</li>
           <li v-else-if="store.candidates.length === 0" class="empty-row">
@@ -136,6 +203,15 @@ function percent(score) {
             <div v-if="coverPreview" class="cover-box">
               <img :src="coverPreview" :alt="t('match.coverPreview')" />
               <span class="cover-size">{{ Math.round((preview.cover?.size || 0) / 1024) }} KB</span>
+              <button
+                type="button"
+                class="add-btn cover-add"
+                :disabled="store.applying"
+                :title="t('match.addCover')"
+                @click="store.applyCover()"
+              >
+                ＋ {{ t("match.addCover") }}
+              </button>
             </div>
 
             <table v-if="diffs.length" class="diff">
@@ -144,13 +220,25 @@ function percent(score) {
                   <th>{{ t("match.field") }}</th>
                   <th>{{ t("match.current") }}</th>
                   <th>{{ t("match.incoming") }}</th>
+                  <th class="add-col"></th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in diffs" :key="row.field" :class="{ picked: store.fields.includes(row.field) }">
+                <tr v-for="row in diffs" :key="row.field">
                   <td class="diff-label">{{ row.label }}</td>
                   <td class="diff-from">{{ row.from || "—" }}</td>
                   <td class="diff-to">{{ row.to }}</td>
+                  <td class="add-col">
+                    <button
+                      type="button"
+                      class="add-btn"
+                      :disabled="store.applying"
+                      :title="t('match.addField')"
+                      @click="store.applyField(row.field)"
+                    >
+                      ＋
+                    </button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -160,49 +248,37 @@ function percent(score) {
               <div class="lyrics-head">
                 <span>{{ t("match.lyricsPreview") }}</span>
                 <span v-if="preview.lyrics?.timed" class="tag tag-lyrics">{{ t("lyrics.timed") }}</span>
+                <button
+                  type="button"
+                  class="add-btn"
+                  :disabled="store.applying"
+                  :title="t('match.addLyrics')"
+                  @click="store.applyLyrics()"
+                >
+                  ＋ {{ t("match.addLyrics") }}
+                </button>
               </div>
               <pre class="lyrics-text">{{ lyricsPreview }}</pre>
             </div>
           </template>
         </div>
+        </template>
       </div>
 
       <footer class="dialog-foot">
         <div class="foot-left">
-          <label class="inline">
-            <span>{{ t("match.strategy") }}</span>
-            <select v-model="store.strategy" class="select">
-              <option value="overwrite">{{ t("match.overwrite") }}</option>
-              <option value="fillEmpty">{{ t("match.fillEmpty") }}</option>
-              <option value="selected">{{ t("match.selected") }}</option>
-            </select>
-          </label>
-
-          <div v-if="store.strategy === 'selected'" class="field-picker">
-            <button class="link" @click="store.selectAllFields()">{{ t("match.selectAll") }}</button>
-            <button class="link" @click="store.clearAllFields()">{{ t("match.clearAll") }}</button>
-            <label v-for="f in MATCH_FIELDS" :key="f" class="field-chip" :class="{ on: store.fields.includes(f) }">
-              <input
-                type="checkbox"
-                :checked="store.fields.includes(f)"
-                @change="store.toggleField(f)"
-              />
-              <span>{{ t(`field.${f}`) }}</span>
-            </label>
-          </div>
-
-          <div class="media-actions">
-            <button class="link" :disabled="store.mediaLoading" @click="store.searchMedia('cover')">
-              {{ t("match.onlyCover") }}
-            </button>
-            <button class="link" :disabled="store.mediaLoading" @click="store.searchMedia('lyrics')">
-              {{ t("match.onlyLyrics") }}
-            </button>
-          </div>
+          <span class="foot-hint">{{ t("match.strategyHint") }}</span>
         </div>
 
         <div class="foot-actions">
           <button class="button" @click="close">{{ t("match.close") }}</button>
+          <button
+            class="button"
+            :disabled="!previewFor || store.applying || store.saving"
+            @click="store.saveNow()"
+          >
+            {{ store.saving ? t("match.saving") : t("match.applyAndSave") }}
+          </button>
           <button
             class="button button-primary"
             :disabled="!previewFor || store.applying"
@@ -212,30 +288,162 @@ function percent(score) {
           </button>
         </div>
       </footer>
-
-      <div v-if="store.mediaItems.length" class="media-strip">
-        <div class="media-head">
-          <span>{{ store.mediaKind === "cover" ? t("match.coverCandidates") : t("match.lyricsCandidates") }}</span>
-          <button class="link" @click="store.mediaItems = []">{{ t("match.close") }}</button>
-        </div>
-        <div class="media-body">
-          <button
-            v-for="item in store.mediaItems"
-            :key="item.candidateId"
-            class="media-item"
-            @click="store.applyMedia(item.candidateId)"
-          >
-            <img v-if="item.base64" :src="`data:${item.mime || 'image/jpeg'};base64,${item.base64}`" alt="" />
-            <pre v-else class="media-lyrics">{{ item.preview }}</pre>
-            <span class="media-meta">{{ item.providerName }} · {{ percent(item.score) }}</span>
-          </button>
-        </div>
-      </div>
     </section>
   </div>
 </template>
 
 <style scoped>
+/* ---------- 模式切换 ---------- */
+.mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2, rgba(0, 0, 0, 0.03));
+}
+
+.mode {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mode:hover {
+  color: var(--text);
+}
+
+.mode.on {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* ---------- 图片网格 / 歌词候选 ---------- */
+/* body 是两列网格，媒体结果要跨满整行。 */
+.cover-grid,
+.lyrics-picks {
+  grid-column: 1 / -1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+  padding: 4px;
+  align-content: start;
+}
+
+.cover-cell {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-2, rgba(0, 0, 0, 0.03));
+  aspect-ratio: 1;
+  cursor: pointer;
+}
+
+.cover-cell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cover-cell:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.lyrics-picks {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lyrics-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.lyrics-pick:hover {
+  border-color: var(--accent);
+}
+
+.add-text {
+  align-self: flex-end;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.lyrics-text.small {
+  max-height: 76px;
+  font-size: 11px;
+}
+
+/* ---------- 逐个加入 ---------- */
+.add-btn {
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.add-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.add-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cover-box {
+  position: relative;
+}
+
+.cover-add {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+}
+
+.add-col {
+  width: 44px;
+  text-align: center;
+}
+
+.foot-hint {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
 .overlay {
   position: fixed;
   inset: 0;

@@ -24,6 +24,9 @@ type LyricsData struct {
 	Source string `json:"source"`
 	// Encoding 是导入时识别出的源编码，空串表示不是从文件导入的。
 	Encoding string `json:"encoding,omitempty"`
+	// Path 是本次导入读取的 LRC 路径，空串表示歌词来自文件内嵌而非外部文件。
+	// "自动导入同目录歌词"需要把命中的文件名告诉用户，否则用户不知道读的是哪个。
+	Path string `json:"path,omitempty"`
 	// Staged 表示歌词只是内存暂存，尚未写入文件。
 	Staged bool `json:"staged"`
 }
@@ -37,12 +40,6 @@ type StageResult struct {
 	Cover  *CoverData  `json:"cover,omitempty"`
 	Lyrics *LyricsData `json:"lyrics,omitempty"`
 	Dirty  bool        `json:"dirty"`
-}
-
-// ImportLyricsResult 是导入 LRC 文件的结果。
-type ImportLyricsResult struct {
-	Lyrics   LyricsData `json:"lyrics"`
-	FilePath string     `json:"filePath"`
 }
 
 // CleanResult 是歌词清洗或偏移的结果，供用户预览后再决定是否应用。

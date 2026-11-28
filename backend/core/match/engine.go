@@ -163,11 +163,20 @@ func (e *Engine) Preview(ctx context.Context, trackID, candidateID string) (*mod
 	return detail, nil
 }
 
-// Apply 把候选写进内存（不落盘），返回被改动的字段与应用后的详情。
+// Apply 把候选整体写进内存（不落盘）。
+//
+// 保留这个签名是为了"一次应用全部内容"的旧路径与测试；
+// 需要只写某一类内容的调用方（加入标题/封面/歌词）走 ApplyParts。
+func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy string, fields []string, keepOriginalCover bool) (*model.ApplyResult, error) {
+	return e.ApplyParts(store, trackID, candidateID, strategy, fields, keepOriginalCover, nil)
+}
+
+// ApplyParts 只应用 parts 指定的部分：tags / cover / lyrics 的任意子集。
 //
 // 三种策略的差别只在于"哪些字段允许写"，其余逻辑共用，
 // 避免三份相似代码各自漂移。
-func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy string, fields []string, keepOriginalCover bool) (*model.ApplyResult, error) {
+func (e *Engine) ApplyParts(store *library.Store, trackID, candidateID, strategy string, fields []string, keepOriginalCover bool, parts []string) (*model.ApplyResult, error) {
+	want := applyPartsOf(parts)
 	switch strategy {
 	case model.StrategyOverwrite, model.StrategyFillEmpty, model.StrategySelected:
 	default:
@@ -176,7 +185,8 @@ func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy stri
 	}
 	// 勾选策略下一个字段都没勾，等于什么都不做。直接报错而不是静默返回
 	// 空结果，否则用户会以为"应用成功了"。
-	if strategy == model.StrategySelected && len(fields) == 0 {
+	// 只写封面/歌词时不适用：那条路径本来就不带字段清单。
+	if strategy == model.StrategySelected && len(fields) == 0 && want[model.PartTags] {
 		return nil, model.NewError(model.CodeInvalidInput, trackID, "没有勾选任何字段")
 	}
 
@@ -199,7 +209,7 @@ func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy stri
 	pid := detail.Candidate.ProviderID
 	// 能力开关是最终裁决：即使预览里漏了过滤，这里也不会把
 	// 用户明确关掉的封面/歌词/标签写进文件。
-	if e.reg.CapabilityEnabled(pid, model.CapabilityTags) {
+	if want[model.PartTags] && e.reg.CapabilityEnabled(pid, model.CapabilityTags) {
 		patch, changed := buildPatch(detail.Tags, current.Tags, strategy, selected)
 		// 空补丁不跳过：ApplyPatch 对"全 nil"就是一次空操作，
 		// 多加一处判断只会让"改封面但没改字段"的分支更容易写错。
@@ -211,7 +221,7 @@ func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy stri
 	}
 
 	// 封面：保留原封面开关优先于合并策略（需求 8.1 附加规则）。
-	if detail.Cover != nil && !keepOriginalCover && e.reg.CapabilityEnabled(pid, model.CapabilityCover) {
+	if want[model.PartCover] && detail.Cover != nil && !keepOriginalCover && e.reg.CapabilityEnabled(pid, model.CapabilityCover) {
 		hasCover := len(current.Pictures) > 0
 		if strategy != model.StrategyFillEmpty || !hasCover {
 			if data, decErr := decodeBase64(detail.Cover.Base64); decErr == nil && len(data) > 0 {
@@ -223,7 +233,7 @@ func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy stri
 	}
 
 	// 歌词：仅填补空字段时不覆盖已有歌词。
-	if detail.Lyrics != nil && strings.TrimSpace(detail.Lyrics.Text) != "" && e.reg.CapabilityEnabled(pid, model.CapabilityLyrics) {
+	if want[model.PartLyrics] && detail.Lyrics != nil && strings.TrimSpace(detail.Lyrics.Text) != "" && e.reg.CapabilityEnabled(pid, model.CapabilityLyrics) {
 		if strategy != model.StrategyFillEmpty || strings.TrimSpace(currentLyrics(store, trackID)) == "" {
 			if _, err := store.StageLyrics(trackID, detail.Lyrics.Text); err == nil {
 				applied = append(applied, "lyrics")
@@ -240,6 +250,30 @@ func (e *Engine) Apply(store *library.Store, trackID, candidateID, strategy stri
 	return &model.ApplyResult{Applied: applied, Track: after, Dirty: len(applied) > 0}, nil
 }
 
+// applyPartsOf 把部件清单归一成集合。空清单表示三类全写，
+// 与"一次性应用整条候选"的旧行为保持一致；未知部件忽略而不是报错，
+// 避免前端多传一个将来才支持的部件就整次失败。
+func applyPartsOf(parts []string) map[string]bool {
+	all := map[string]bool{
+		model.PartTags:   true,
+		model.PartCover:  true,
+		model.PartLyrics: true,
+	}
+	if len(parts) == 0 {
+		return all
+	}
+	out := make(map[string]bool, len(parts))
+	for _, p := range parts {
+		if all[p] {
+			out[p] = true
+		}
+	}
+	if len(out) == 0 {
+		return all
+	}
+	return out
+}
+
 // buildPatch 依据策略生成补丁。只写非空值：
 // 源没有返回的字段（零值）不该把用户原有内容清空。
 func buildPatch(src, current model.TagFields, strategy string, selected map[string]bool) (model.FieldPatch, []string) {
@@ -253,7 +287,9 @@ func buildPatch(src, current model.TagFields, strategy string, selected map[stri
 		if strategy == model.StrategyFillEmpty && cur != "" {
 			return
 		}
-		if strategy == model.StrategySelected && !selected[field] {
+		// 字段清单非空时一律只看清单：这样 fillEmpty 也能限定到
+		// "策略里允许补空的字段"，而不是把候选的每个空字段都填进去。
+		if len(selected) > 0 && !selected[field] {
 			return
 		}
 		v := value
@@ -267,7 +303,7 @@ func buildPatch(src, current model.TagFields, strategy string, selected map[stri
 		if strategy == model.StrategyFillEmpty && cur > 0 {
 			return
 		}
-		if strategy == model.StrategySelected && !selected[field] {
+		if len(selected) > 0 && !selected[field] {
 			return
 		}
 		v := value

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/core/cover"
@@ -80,6 +81,97 @@ func (s *MediaService) RemoveCover(id string) (*model.StageResult, error) {
 	return s.store.StageRemoveCover(id)
 }
 
+// SetCoverType 把当前封面改成另一种类型（前封面/后封面/艺人照……）。
+// 只改类型不重编码，避免"改个类型画质变糊"。
+func (s *MediaService) SetCoverType(id string, picType int) (*model.StageResult, error) {
+	return s.store.StageCoverType(id, picType)
+}
+
+// SetCoverFromPicture 把文件里已有的第 index 张图提升为前封面。
+func (s *MediaService) SetCoverFromPicture(id string, index int) (*model.StageResult, error) {
+	return s.store.StageCoverFromPicture(id, index)
+}
+
+// OpenCover 把封面原图写到临时目录，再用系统看图程序打开。
+//
+// 用原图而不是缩略图：点"打开封面"就是想看细节。
+// 文件名按曲目 id 固定，反复打开只覆盖同一个文件，不在临时目录里堆垃圾。
+func (s *MediaService) OpenCover(id string) (string, error) {
+	c, err := s.store.Cover(id)
+	if err != nil {
+		return "", err
+	}
+	data, err := base64.StdEncoding.DecodeString(c.Base64)
+	if err != nil {
+		return "", model.WrapError(model.CodeInternal, id, "封面数据损坏", err)
+	}
+
+	dir := filepath.Join(os.TempDir(), "melotag-covers")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", model.WrapError(model.CodePermission, dir, "无法创建临时目录", err)
+	}
+	ext := ".jpg"
+	if strings.Contains(strings.ToLower(c.MIME), "png") {
+		ext = ".png"
+	}
+	target := filepath.Join(dir, "cover-"+safeFileName(id)+ext)
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		return "", model.WrapError(model.CodePermission, target, "写入临时封面失败", err)
+	}
+	if err := openExternal(target); err != nil {
+		return "", model.WrapError(model.CodeInternal, target, "无法用外部程序打开封面", err)
+	}
+	return target, nil
+}
+
+// safeFileName 只保留字母数字与下划线/短横：
+// 曲目 id 目前是 t000001，但将来换成路径或哈希时不能让它带出目录分隔符。
+func safeFileName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "cover"
+	}
+	return b.String()
+}
+
+// ImportSiblingLyrics 自动读取同目录下的同名 .lrc。
+//
+// 支持三种常见命名：`歌名.lrc`、`歌名-歌词.lrc`、`歌名 - 标题.lrc`。
+// 只读不写：用户要先确认内容不是乱码，再决定是否落盘。
+func (s *MediaService) ImportSiblingLyrics(id string) (*model.LyricsData, error) {
+	track, ok := s.store.Get(id)
+	if !ok {
+		return nil, model.NewError(model.CodeNotFound, id, "曲目已不在列表中")
+	}
+	dir := filepath.Dir(track.Path)
+	stem := strings.TrimSuffix(filepath.Base(track.Path), filepath.Ext(track.Path))
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, model.WrapError(model.CodePermission, dir, "无法读取歌曲所在目录", err)
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		names = append(names, e.Name())
+	}
+
+	name, ok := lyrics.MatchSibling(names, stem, track.Title)
+	if !ok {
+		return nil, model.NewError(model.CodeNotFound, dir, "同目录下没有找到与这首歌同名的 .lrc").
+			WithHint("请确认歌词文件与歌曲同名，或使用「本地导入」手动选择")
+	}
+	return s.ImportLyricsFile(id, filepath.Join(dir, name))
+}
+
 // ExportCover 把封面导出到指定路径。targetPath 由前端通过保存对话框获得。
 func (s *MediaService) ExportCover(id, targetPath string) (string, error) {
 	c, err := s.store.Cover(id)
@@ -124,6 +216,7 @@ func (s *MediaService) ImportLyricsFile(id, path string) (*model.LyricsData, err
 		Timed:    !doc.Untimed,
 		Source:   "file",
 		Encoding: string(enc),
+		Path:     path,
 	}, nil
 }
 

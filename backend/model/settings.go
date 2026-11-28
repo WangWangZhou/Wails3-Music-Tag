@@ -8,6 +8,7 @@ type Settings struct {
 	Version   int               `json:"version"`
 	Search    SearchSettings    `json:"search"`
 	Providers ProvidersSettings `json:"providers"`
+	Match     MatchSettings     `json:"match"`
 	Lyrics    LyricsSettings    `json:"lyrics"`
 	Cover     CoverSettings     `json:"cover"`
 	Write     WriteSettings     `json:"write"`
@@ -46,6 +47,27 @@ type ProvidersSettings struct {
 	// APIKeys 是通用的"源 -> API Key"映射。
 	// 新增需要 Key 的源时只加这里的一项，不必再改设置结构。
 	APIKeys map[string]string `json:"apiKeys"`
+}
+
+// MatchFieldRule 是一个字段在「匹配策略」里的写入规则。
+//
+// Enabled 为假表示该字段完全不让匹配写入；Overwrite 为假表示只在原值为空时写。
+// 两者分开是因为"不要这个字段"和"要、但别覆盖我手动改过的"是两种不同需求。
+type MatchFieldRule struct {
+	Enabled   bool `json:"enabled"`
+	Overwrite bool `json:"overwrite"`
+}
+
+// MatchSettings 是「匹配策略」面板的持久化内容。
+//
+// 它约束"整体应用"（应用到内存、组合标签源、自动匹配）；
+// 用户逐个点"加入"是显式动作，不受 Enabled 限制——点了却没反应
+// 比多写一个字段更让人困惑。
+type MatchSettings struct {
+	Fields map[string]MatchFieldRule `json:"fields"`
+	// SkipInstrumental 为真时，标题含 instrumental / off vocal / 伴奏 等
+	// 关键词的曲目不下载歌词：这类曲目本来就没有歌词，搜到的多半是错配。
+	SkipInstrumental bool `json:"skipInstrumental"`
 }
 
 // LyricsSettings 是歌词相关默认值。

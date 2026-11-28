@@ -165,3 +165,15 @@ func mimeOf(format string) string {
 	}
 	return "application/octet-stream"
 }
+
+// SizeOf 只读图片头拿像素尺寸，不解码整张图。
+//
+// 失败时返回 0,0：这个值只用于界面显示"640×640"，
+// 拿不到不该让"改封面类型"这种操作整体失败。
+func SizeOf(src []byte) (int, int) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(src))
+	if err != nil {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
+}

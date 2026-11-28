@@ -37,9 +37,7 @@ export const useLibraryStore = defineStore("library", {
     keyword: "",
     sortBy: "fileName",
     desc: false,
-    formatFilter: "",
     statusFilter: "",
-    dirtyOnly: false,
 
     // listKey 只在"结果集定义变了"时自增（换关键词、换排序、重新导入）。
     // 表格据此决定是否回到顶部：改名后重新拉列表不该把用户弹回第一页。
@@ -126,9 +124,7 @@ export const useLibraryStore = defineStore("library", {
         offset,
         limit: PAGE_SIZE,
         keyword: this.keyword,
-        format: this.formatFilter,
         status: this.statusFilter,
-        dirty: this.dirtyOnly ? "only" : "",
         sortBy: this.sortBy,
         desc: this.desc,
       };
@@ -189,19 +185,6 @@ export const useLibraryStore = defineStore("library", {
     async setKeyword(value) {
       if (this.keyword === value) return;
       this.keyword = value;
-      this.listKey += 1;
-      await this.reload();
-    },
-
-    async setFormatFilter(value) {
-      if (this.formatFilter === value) return;
-      this.formatFilter = value;
-      this.listKey += 1;
-      await this.reload();
-    },
-
-    async toggleDirtyOnly() {
-      this.dirtyOnly = !this.dirtyOnly;
       this.listKey += 1;
       await this.reload();
     },
@@ -765,6 +748,43 @@ export const useLibraryStore = defineStore("library", {
       }
     },
 
+    // setCoverType 只改封面类型，不重新编码图片。
+    // 传 3 是前封面，4 是后封面，其余见 coverTypes.js 的清单。
+    async setCoverType(picType, id = this.activeId) {
+      if (!id) return;
+      try {
+        const res = await MediaService.SetCoverType(id, picType);
+        this.applyStage(res, { pictures: res?.cover ? [pictureOf(res.cover)] : [] });
+        if (res?.cover) this.cover = res.cover;
+        this.notice = { key: "media.coverStaged", params: {} };
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    // setCoverFromPicture 把文件里的第 index 张图提升为前封面。
+    async setCoverFromPicture(index, id = this.activeId) {
+      if (!id) return;
+      try {
+        const res = await MediaService.SetCoverFromPicture(id, index);
+        this.applyStage(res);
+        await this.loadCover(id);
+        this.notice = { key: "media.coverStaged", params: {} };
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    // openCover 把原图落到临时目录并用系统看图程序打开。
+    async openCover(id = this.activeId) {
+      if (!id) return;
+      try {
+        await MediaService.OpenCover(id);
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
     async loadLyrics(id = this.activeId) {
       if (!id) return;
       this.lyricsLoading = true;
@@ -792,14 +812,16 @@ export const useLibraryStore = defineStore("library", {
       this.refreshStats();
     },
 
-    async saveLyrics(text, id = this.activeId) {
+    // notice 允许调用方换一条更具体的提示（例如"已导入同目录歌词 xxx"），
+    // 否则同一个动作会连着弹两条 toast。
+    async saveLyrics(text, id = this.activeId, notice = null) {
       if (!id) return;
       try {
         // 与封面一样只暂存，真正写盘由 saveIds 统一完成。
         const res = await MediaService.SetLyrics(id, text);
         this.applyStage(res);
         this.lyrics = res?.lyrics ?? { text, timed: /\d+:\d+/.test(text), staged: true };
-        this.notice = { key: "media.lyricsStaged", params: {} };
+        this.notice = notice ?? { key: "media.lyricsStaged", params: {} };
       } catch (err) {
         this.error = describeError(err);
       }
@@ -812,6 +834,20 @@ export const useLibraryStore = defineStore("library", {
         const path = await SystemService.OpenFileWithFilter("导入 LRC 歌词", "*.lrc;*.txt");
         if (!path) return null;
         const res = await MediaService.ImportLyricsFile(id, path);
+        this.lyrics = res;
+        return res;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    // importSiblingLyrics 自动找同目录同名 .lrc，省掉"先弹文件框再逐层翻目录"。
+    // 与 importLyrics 一样只读不写：调用方拿到 text 后再决定是否暂存。
+    async importSiblingLyrics(id = this.activeId) {
+      if (!id) return null;
+      try {
+        const res = await MediaService.ImportSiblingLyrics(id);
         this.lyrics = res;
         return res;
       } catch (err) {

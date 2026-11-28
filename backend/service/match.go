@@ -213,10 +213,14 @@ func (s *MatchService) PreviewCandidate(trackID, candidateID string) (*model.Can
 }
 
 // ApplyCandidate 把候选写进内存。fields 只在 strategy=selected 时生效。
-func (s *MatchService) ApplyCandidate(trackID, candidateID, strategy string, fields []string) (*model.ApplyResult, error) {
+//
+// parts 限定写哪几类内容（tags/cover/lyrics），为空表示三类全写。
+// 界面上的"加入标题"会传 strategy=selected、fields=[title]、parts=[tags]，
+// 这样点一个字段不会顺手把封面和歌词也换掉。
+func (s *MatchService) ApplyCandidate(trackID, candidateID, strategy string, fields []string, parts []string) (*model.ApplyResult, error) {
 	s.syncConfig()
 	next := s.settings.Get()
-	return s.engine.Apply(s.store, trackID, candidateID, strategy, fields, next.Cover.KeepOriginal)
+	return s.engine.ApplyParts(s.store, trackID, candidateID, strategy, fields, next.Cover.KeepOriginal, parts)
 }
 
 // ApplyMedia 只应用歌词或封面。kind 取 "lyrics" 或 "cover"。
@@ -227,6 +231,13 @@ func (s *MatchService) ApplyMedia(trackID, candidateID, kind string) (*model.App
 // SearchLyrics 只为当前曲目找歌词。
 func (s *MatchService) SearchLyrics(trackID string, providerIDs []string) ([]model.MediaCandidate, error) {
 	s.syncConfig()
+	// 纯音乐/伴奏类曲目本来就没有歌词，搜到的多半是别的歌的错配。
+	// 命中标记时直接返回空列表，连网络请求都不发。
+	if s.settings.Get().Match.SkipInstrumental {
+		if track, ok := s.store.Get(trackID); ok && looksInstrumental(track.Title) {
+			return []model.MediaCandidate{}, nil
+		}
+	}
 	items, failures, err := s.engine.MediaCandidates(context.Background(), s.store, trackID, providerIDs, match.MediaLyrics)
 	if err != nil {
 		return nil, err
@@ -265,7 +276,8 @@ func (s *MatchService) StartBatchMatch(ids []string, providerIDs []string, limit
 		return nil, model.NewError(model.CodeInvalidInput, "", "没有选中任何曲目")
 	}
 	s.syncConfig()
-	if !s.settings.Get().Providers.AllowNetwork {
+	conf := s.settings.Get()
+	if !conf.Providers.AllowNetwork {
 		return nil, model.NewError(model.CodeNetwork, "", "在线匹配已被关闭").
 			WithHint("请在设置中打开「允许联网检索」")
 	}
@@ -275,9 +287,12 @@ func (s *MatchService) StartBatchMatch(ids []string, providerIDs []string, limit
 		return nil, busyError(err)
 	}
 
+	// 并发数取设置里的值（匹配策略面板的"网络搜索线程数"）。
+	// 界面可调、后端只在归一化时夹到 1–8，避免用户把源打到限流。
 	report := s.engine.Batch(h.Context(), s.store, ids, match.BatchOptions{
-		Providers: providerIDs,
-		Limit:     limit,
+		Providers:   providerIDs,
+		Limit:       limit,
+		Concurrency: conf.Providers.Concurrency,
 	}, h)
 
 	// 取消与完成都算正常结束：取消时已收集的候选仍然有效，
@@ -365,4 +380,26 @@ func (s *MatchService) firstFailure(failures []model.ProviderFailure) error {
 		reason = "所有在线源都没有返回结果"
 	}
 	return model.NewError(code, obj, reason)
+}
+
+// instrumentalMarkers 是"这首本来就没歌词"的标题标记。
+//
+// 只做小写包含匹配：这些词几乎不会出现在正常歌名里，
+// 误判的代价也只是"这次没自动搜歌词"，用户仍可手动搜。
+var instrumentalMarkers = []string{
+	"instrumental", "off vocal", "offvocal", "karaoke",
+	"伴奏", "纯音乐", "カラオケ", "インスト",
+}
+
+func looksInstrumental(title string) bool {
+	t := strings.ToLower(strings.TrimSpace(title))
+	if t == "" {
+		return false
+	}
+	for _, m := range instrumentalMarkers {
+		if strings.Contains(t, m) {
+			return true
+		}
+	}
+	return false
 }

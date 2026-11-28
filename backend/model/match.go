@@ -91,6 +91,17 @@ const (
 	StrategySelected = "selected"
 )
 
+// 应用部件：一次只写其中一部分。
+//
+// 界面上的"加入标题""加入封面""加入歌词"都是显式动作，
+// 如果每次都把三类内容一起写进去，点"加入标题"会连带换掉封面和歌词，
+// 用户根本看不出是哪一步改的。为空表示三类全写（旧的整体应用行为）。
+const (
+	PartTags   = "tags"
+	PartCover  = "cover"
+	PartLyrics = "lyrics"
+)
+
 // ProviderFailure 记录单个源的失败原因，用于界面上"哪个源没通"。
 //
 // Count 是同一个源在整批里失败的次数：批量匹配时用户关心的是

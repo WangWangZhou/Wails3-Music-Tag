@@ -124,6 +124,18 @@ func (s *SystemService) OpenDirectoryDialog() (string, error) {
 //
 // 用户经常要"去文件夹里看看还有什么"，让他复制路径再自己粘贴
 // 是把应用的活推给用户。这里只做定位，不做任何文件操作。
+// OpenPath 用系统默认程序打开一个文件（"打开封面"走这里）。
+func (s *SystemService) OpenPath(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return model.NewError(model.CodeInvalidInput, "", "路径为空")
+	}
+	if _, err := os.Stat(path); err != nil {
+		return model.WrapError(model.CodeNotFound, path, "文件已不存在", err)
+	}
+	return openExternal(path)
+}
+
 func (s *SystemService) RevealInFolder(path string) error {
 	path = strings.TrimSpace(path)
 	if path == "" {

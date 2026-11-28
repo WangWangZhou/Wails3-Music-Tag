@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { MatchService } from "@backend/service";
+import { MatchService, SettingsService, TagService } from "@backend/service";
 
 import { describeError } from "@/utils/error";
 import { useLibraryStore } from "@/stores/library";
@@ -23,9 +23,9 @@ export const MATCH_FIELDS = [
   "comment",
 ];
 
-// 默认策略是"全量覆盖"：用户点了匹配并选中一条候选，
-// 说明他认可这条数据；默认改成"仅补空"会让"匹配成功但界面没变化"。
-export const DEFAULT_STRATEGY = "overwrite";
+// 搜索模式：一次只打一类源。
+// 旧版无论点什么都会把九个源的标签查一遍，仅换封面的场景白烧流量与配额。
+export const MATCH_MODES = ["all", "tags", "cover", "lyrics"];
 
 const emptyReport = () => ({
   total: 0,
@@ -45,6 +45,9 @@ export const useMatchStore = defineStore("match", {
     // ---------- 单曲匹配 ----------
     dialogOpen: false,
     trackId: "",
+    // mode 决定这次搜哪一类源：all/tags 走标签源（结果自带封面歌词标记），
+    // cover/lyrics 只打对应能力，结果落在 mediaItems。
+    mode: "all",
     searching: false,
     searched: false,
     candidates: [],
@@ -54,9 +57,11 @@ export const useMatchStore = defineStore("match", {
     preview: null,
     previewLoading: false,
 
-    strategy: DEFAULT_STRATEGY,
-    fields: [...MATCH_FIELDS],
+    // policy 是「匹配策略」的只读副本，只在整体应用时生效。
+    // 字段级规则拆成两组调用：enabled+overwrite 走覆盖，enabled 不覆盖走仅补空。
+    policy: { fields: {}, skipInstrumental: true },
     applying: false,
+    saving: false,
 
     // ---------- 只为歌词/封面检索 ----------
     mediaKind: "",
@@ -173,17 +178,14 @@ export const useMatchStore = defineStore("match", {
       }
     },
 
-    // 只把勾选且配置就绪的源交给后端。后端仍会按能力与条数再做一次裁决，
-    // 前端这一层只是少发一批注定被跳过的 id。
-    enabledProviderIds() {
-      return this.providers
-        .filter((p) => p.enabled && p.configured !== false)
-        .map((p) => p.id);
-    },
-
     // ---------- 单曲匹配 ----------
 
-    async openDialog(trackId) {
+    // openDialog 打开匹配面板。
+    //
+    // options.mode：all/tags/cover/lyrics，决定这次打哪一类源；
+    // options.autoSearch：没有缓存时直接联网，省掉"再点一次搜索"。
+    async openDialog(trackId, options = {}) {
+      const mode = MATCH_MODES.includes(options.mode) ? options.mode : "all";
       this.dialogOpen = true;
       this.trackId = trackId;
       this.error = "";
@@ -193,17 +195,35 @@ export const useMatchStore = defineStore("match", {
       this.candidates = [];
       this.failures = [];
       this.searched = false;
+      this.mode = mode;
       this.mediaKind = "";
       this.mediaItems = [];
 
-      // 先取缓存：用户刚才搜过、只是关掉了面板，再点开不该重新打九个源。
+      await this.loadPolicy();
+
+      // 标签候选有内存缓存：用户刚才搜过、只是关掉了面板，再点开不该重打九个源。
+      // 封面/歌词候选不缓存——它们只在内存里留一份，重新打开就是要重新挑图。
+      if (mode === "all" || mode === "tags") {
+        try {
+          const res = await MatchService.GetCandidates(trackId);
+          this.candidates = res?.candidates ?? [];
+          this.failures = res?.failures ?? [];
+          this.searched = this.candidates.length > 0;
+        } catch {
+          // 缓存读取失败等同于"没搜过"，后续搜索会重新填。
+        }
+      }
+
+      if (options.autoSearch && !this.searched) await this.search(mode);
+    },
+
+    // loadPolicy 每次打开都读一次设置：用户可能刚在「匹配策略」里改过。
+    async loadPolicy() {
       try {
-        const res = await MatchService.GetCandidates(trackId);
-        this.candidates = res?.candidates ?? [];
-        this.failures = res?.failures ?? [];
-        this.searched = this.candidates.length > 0;
+        const settings = await SettingsService.GetSettings();
+        if (settings?.match) this.policy = settings.match;
       } catch {
-        // 缓存读取失败等同于"没搜过"，后续搜索会重新填。
+        // 读失败沿用上一次的副本：一次读设置失败不该把匹配整个挡住。
       }
     },
 
@@ -216,12 +236,36 @@ export const useMatchStore = defineStore("match", {
       this.mediaItems = [];
     },
 
-    async search() {
+    // enabledProviderIds 按能力筛源：只把"真的能提供这类内容"的源交给后端。
+    // 后端还会按能力再裁决一次，这里只是少发一批注定被跳过的 id。
+    enabledProviderIds(capability = "") {
+      return this.providers
+        .filter((p) => p.enabled && p.configured !== false)
+        .filter((p) => !capability || (p.capabilities ?? []).includes(capability))
+        .filter((p) => !capability || p.activeCapabilities?.[capability] !== false)
+        .map((p) => p.id);
+    },
+
+    async search(mode = this.mode) {
       if (!this.trackId || this.searching) return;
+      this.mode = mode;
       this.searching = true;
       this.error = "";
+      if (mode === "cover" || mode === "lyrics") {
+        this.mediaKind = mode;
+        this.mediaItems = [];
+      }
       try {
-        const res = await MatchService.SearchCandidates(this.trackId, this.enabledProviderIds());
+        if (mode === "cover" || mode === "lyrics") {
+          const fn = mode === "cover" ? MatchService.SearchCover : MatchService.SearchLyrics;
+          this.mediaItems = (await fn(this.trackId, this.enabledProviderIds(mode))) ?? [];
+          this.searched = this.mediaItems.length > 0;
+          if (this.mediaItems.length === 0) {
+            this.error = mode === "cover" ? "没有找到可用的封面" : "没有找到可用的歌词";
+          }
+          return;
+        }
+        const res = await MatchService.SearchCandidates(this.trackId, this.enabledProviderIds("tags"));
         this.candidates = res?.candidates ?? [];
         this.failures = res?.failures ?? [];
         this.searched = true;
@@ -256,36 +300,14 @@ export const useMatchStore = defineStore("match", {
       }
     },
 
-    toggleField(field) {
-      const i = this.fields.indexOf(field);
-      if (i >= 0) this.fields.splice(i, 1);
-      else this.fields.push(field);
-    },
-
-    selectAllFields() {
-      this.fields = [...MATCH_FIELDS];
-    },
-
-    clearAllFields() {
-      this.fields = [];
-    },
-
-    async apply(useStrategy = this.strategy) {
+    // apply 整体应用当前预览：标签按「匹配策略」，封面歌词按策略里的同名开关。
+    // 逐字段"加入"不走这里，见 applyField / applyPart。
+    async apply() {
       if (!this.trackId || !this.previewId || this.applying) return null;
-      if (useStrategy === "selected" && this.fields.length === 0) {
-        this.error = "请至少勾选一个要写入的字段";
-        return null;
-      }
-
       this.applying = true;
       this.error = "";
       try {
-        const res = await MatchService.ApplyCandidate(
-          this.trackId,
-          this.previewId,
-          useStrategy,
-          this.fields
-        );
+        const res = await this.applyAllParts(this.trackId, this.previewId);
         await this.afterApply(res);
         this.notice = { key: "match.applied", params: { n: res?.applied?.length ?? 0 } };
         return res;
@@ -294,6 +316,102 @@ export const useMatchStore = defineStore("match", {
         return null;
       } finally {
         this.applying = false;
+      }
+    },
+
+    // applyAllParts 依次写标签、封面、歌词。
+    //
+    // 标签拆成两批：允许覆盖的走 selected，只补空的走 fillEmpty + 字段清单。
+    // 这样"某些字段别覆盖"和"某些字段根本不要"能同时表达，
+    // 而不需要后端再加一套逐字段策略。
+    async applyAllParts(trackId = this.trackId, candidateId = this.previewId) {
+      if (!trackId || !candidateId) return null;
+      const over = [];
+      const fill = [];
+      const rules = this.policy?.fields ?? {};
+      for (const f of MATCH_FIELDS) {
+        const rule = rules[f];
+        if (!rule?.enabled) continue;
+        (rule.overwrite ? over : fill).push(f);
+      }
+
+      let last = null;
+      if (over.length > 0) {
+        last = await MatchService.ApplyCandidate(trackId, candidateId, "selected", over, ["tags"]);
+      }
+      if (fill.length > 0) {
+        last = await MatchService.ApplyCandidate(trackId, candidateId, "fillEmpty", fill, ["tags"]);
+      }
+
+      // 封面与歌词不看字段规则，只看策略里同名的两个开关（默认都开）。
+      const media = [];
+      if (rules.cover?.enabled !== false) media.push("cover");
+      if (rules.lyrics?.enabled !== false) media.push("lyrics");
+      if (media.length > 0) {
+        last = await MatchService.ApplyCandidate(trackId, candidateId, "overwrite", [], media);
+      }
+      return last;
+    },
+
+    // applyField 把候选的某一个字段写进内存。
+    // 显式点击即意图：不受「匹配策略」的 Enabled 限制，否则点了没反应更费解。
+    async applyField(field, candidateId = this.previewId) {
+      return this.applyPart("tags", candidateId, { fields: [field] });
+    },
+
+    // applyCover / applyLyrics 只写一类内容，供封面方框与歌词面板的"加入"按钮使用。
+    async applyCover(candidateId = this.previewId) {
+      return this.applyPart("cover", candidateId);
+    },
+
+    async applyLyrics(candidateId = this.previewId) {
+      return this.applyPart("lyrics", candidateId);
+    },
+
+    async applyPart(part, candidateId = this.previewId, { fields = [] } = {}) {
+      if (!this.trackId || !candidateId || this.applying) return null;
+      this.applying = true;
+      this.error = "";
+      try {
+        const strategy = part === "tags" ? "selected" : "overwrite";
+        const res = await MatchService.ApplyCandidate(
+          this.trackId,
+          candidateId,
+          strategy,
+          fields,
+          [part]
+        );
+        await this.afterApply(res);
+        this.notice = {
+          key: part === "cover" ? "media.coverStaged" : part === "lyrics" ? "media.lyricsStaged" : "match.added",
+          params: {},
+        };
+        return res;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      } finally {
+        this.applying = false;
+      }
+    },
+
+    // saveNow 应用后立即落盘（"立即保存到文件"）。
+    // 只保存当前这一首：按钮在单曲面板里，语义是"这一首就这样了"。
+    async saveNow() {
+      if (!this.trackId) return null;
+      this.saving = true;
+      try {
+        const report = await TagService.SaveTracks([this.trackId], {});
+        const lib = useLibraryStore();
+        await lib.reload();
+        await lib.refreshStats();
+        this.notice = { key: "match.saved", params: {} };
+        return report;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      } finally {
+        this.saving = false;
       }
     },
 
@@ -312,20 +430,12 @@ export const useMatchStore = defineStore("match", {
 
     // ---------- 只为歌词 / 封面 ----------
 
+    // searchMedia 保持旧入口，内部转给 search(mode)：媒体网格与模式搜索共用一处。
     async searchMedia(kind) {
       if (!this.trackId || this.mediaLoading) return;
-      this.mediaKind = kind;
       this.mediaLoading = true;
-      this.mediaItems = [];
-      this.error = "";
       try {
-        const fn = kind === "cover" ? MatchService.SearchCover : MatchService.SearchLyrics;
-        this.mediaItems = await fn(this.trackId, this.enabledProviderIds());
-        if (this.mediaItems.length === 0) {
-          this.error = kind === "cover" ? "没有找到可用的封面" : "没有找到可用的歌词";
-        }
-      } catch (err) {
-        this.error = describeError(err);
+        await this.search(kind);
       } finally {
         this.mediaLoading = false;
       }
@@ -333,24 +443,13 @@ export const useMatchStore = defineStore("match", {
 
     async applyMedia(candidateId) {
       if (!this.trackId || !this.mediaKind) return null;
-      this.mediaLoading = true;
-      this.error = "";
-      try {
-        const res = await MatchService.ApplyMedia(this.trackId, candidateId, this.mediaKind);
-        await this.afterApply(res);
-        this.notice = {
-          key: this.mediaKind === "cover" ? "media.coverStaged" : "media.lyricsStaged",
-          params: {},
-        };
+      const kind = this.mediaKind;
+      const res = await this.applyPart(kind, candidateId);
+      if (res) {
         this.mediaKind = "";
         this.mediaItems = [];
-        return res;
-      } catch (err) {
-        this.error = describeError(err);
-        return null;
-      } finally {
-        this.mediaLoading = false;
       }
+      return res;
     },
 
     // ---------- 批量收集 + 复核队列 ----------
@@ -479,7 +578,7 @@ export const useMatchStore = defineStore("match", {
       if (!row || !candidateId) return null;
       this.error = "";
       try {
-        const res = await MatchService.ApplyCandidate(row.trackId, candidateId, this.strategy, this.fields);
+        const res = await this.applyAllParts(row.trackId, candidateId);
         row.pickedId = candidateId;
         row.applied = true;
         row.status = "applied";

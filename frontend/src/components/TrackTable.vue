@@ -270,6 +270,9 @@ async function stopResize() {
             active: row.item.id === activeId,
             dirty: row.item.dirty,
             failed: row.item.status === 'failed',
+            // 编辑行必须抬到相邻行之上：编辑器上下各溢出 4px，
+            // 不抬 z-index 就会被后一行盖住一截。
+            editing: isEditing(row.item.id),
           }"
           :style="{
             transform: `translateY(${row.index * ROW}px)`,
@@ -300,10 +303,9 @@ async function stopResize() {
             :title="isEditing(row.item.id) ? '' : cellText(col.key, row.item)"
           >
             <template v-if="col.key === 'fileName' && isEditing(row.item.id)">
-              <div class="rename-cell" @click.stop @dblclick.stop>
+              <div class="rename-cell" :class="{ bad: renameErrors[row.item.id] }" @click.stop @dblclick.stop>
                 <input
                   class="rename-input"
-                  :class="{ bad: renameErrors[row.item.id] }"
                   :data-rename-id="row.item.id"
                   :value="renameDrafts[row.item.id]"
                   :title="renameErrorText(row.item.id)"
@@ -488,6 +490,12 @@ async function stopResize() {
   font-size: 13px;
 }
 
+/* 行内编辑时这一行"长高"：编辑器上下各溢出 4px，
+   整表行高与滚动位置都不变，只是这一行看起来高了一截。 */
+.row.editing {
+  z-index: 5;
+}
+
 .row:hover {
   background: var(--surface-2);
 }
@@ -564,8 +572,9 @@ async function stopResize() {
 
 .cell.editing .rename-cell {
   position: absolute;
-  top: 5px;
-  bottom: 5px;
+  /* 上下各溢出 4px：编辑时这一行比平常高，字不会被挤扁。 */
+  top: -4px;
+  bottom: -4px;
   left: 4px;
   width: min(340px, 55vw);
   max-width: none;
@@ -576,17 +585,26 @@ async function stopResize() {
   box-shadow: 0 4px 12px rgba(16, 20, 28, 0.16);
 }
 
+/* 边框只留外面这一道：里面的 input 不再画边框，否则两层套在一起。 */
+.cell.editing .rename-cell:focus-within {
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 12px rgba(16, 20, 28, 0.16);
+}
+
+.cell.editing .rename-cell.bad {
+  border-color: var(--danger, #c0392b);
+  box-shadow: 0 0 0 2px rgba(192, 57, 43, 0.16), 0 4px 12px rgba(16, 20, 28, 0.16);
+}
+
 /* width:0 + flex-grow 才能让输入框真正让位给右侧按钮：
    input 的默认固有宽度会把 ✓ / ✕ 挤出单元格。 */
 .rename-input {
   flex: 1 1 auto;
   width: 0;
   min-width: 44px;
-  height: 24px;
-  padding: 0 6px;
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-  background: var(--surface);
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
   color: var(--text);
   font-family: inherit;
   font-size: 12px;
@@ -594,12 +612,6 @@ async function stopResize() {
 
 .rename-input:focus {
   outline: none;
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-/* 撞名、空名、改扩展名：输入框直接变红，错误原因放在 title 里。 */
-.rename-input.bad {
-  border-color: var(--danger, #c0392b);
 }
 
 .rename-ext {

@@ -9,6 +9,7 @@ import ContextMenu from "@/components/ContextMenu.vue";
 import ConvertDialog from "@/components/ConvertDialog.vue";
 import IconButton from "@/components/IconButton.vue";
 import MatchDialog from "@/components/MatchDialog.vue";
+import MatchStrategyDialog from "@/components/MatchStrategyDialog.vue";
 import RenameDialog from "@/components/RenameDialog.vue";
 import SettingsMenu from "@/components/SettingsMenu.vue";
 import TrackTable from "@/components/TrackTable.vue";
@@ -30,7 +31,8 @@ const keywordInput = ref("");
 const batchOpen = ref(false);
 const renameOpen = ref(false);
 const matchOpen = ref(false);
-const quickMediaKind = ref("");
+const matchMode = ref("all");
+const strategyOpen = ref(false);
 const convertOpen = ref(false);
 // convertIds 由右键菜单显式指定目标：空数组时回落到"选区或当前行"。
 const convertIds = ref([]);
@@ -108,28 +110,17 @@ const confirmConfig = computed(() => {
   };
 });
 
-// 标签页里的"网络封面/歌词"快捷入口：打开同一个匹配对话框，
-// 但直接切到媒体检索，用户不必先搜一遍候选。
-function openQuickMedia(kind) {
+// 四个入口共用同一个匹配面板，只是初始模式不同：
+// 在线匹配=全部，图片源/歌词源/组合标签源只打对应能力的源。
+function openSource(mode) {
   if (!store.activeId) return;
-  quickMediaKind.value = kind;
+  matchMode.value = mode;
   matchOpen.value = true;
 }
 // savePreview 非空时显示确认条：先让用户看到"将写入几条、跳过几条"，
 // 再决定是否落盘。批量保存是少数不可撤销的操作。
 const savePreview = ref(null);
 let debounceTimer = null;
-
-const formats = [
-  { value: "", labelKey: "lib.allFormats" },
-  { value: "mp3", label: "MP3" },
-  { value: "flac", label: "FLAC" },
-  { value: "m4a", label: "M4A" },
-  { value: "wav", label: "WAV" },
-  { value: "ogg", label: "OGG" },
-  { value: "ape", label: "APE" },
-  { value: "wma", label: "WMA" },
-];
 
 const showEmpty = computed(() => !store.loading && store.total === 0);
 
@@ -184,9 +175,11 @@ async function confirmSave() {
   if (ids.length > 0) await store.saveIds(ids);
 }
 
-// openMatch 针对当前选中的那一首。匹配只改内存，需要用户再点保存。
+// openMatch 针对当前选中的那一首，一打开就自动搜索。
+// 匹配只改内存，需要用户再点保存。
 function openMatch() {
   if (!store.activeId) return;
+  matchMode.value = "all";
   matchOpen.value = true;
 }
 
@@ -215,6 +208,16 @@ function startInlineRename() {
   if (ids.length === 0) return;
   ensureFileNameColumn();
   store.beginRename(ids, ids[ids.length - 1]);
+}
+
+// 铅笔按钮是开关：正在编辑时再点一次就退出全部行内编辑。
+// 没有这个入口时，"批量打开"之后就只剩逐个按 Esc 才能关掉。
+function toggleInlineRename() {
+  if (store.renameEditing) {
+    store.cancelRename();
+    return;
+  }
+  startInlineRename();
 }
 
 function startRowRename(id) {
@@ -309,28 +312,49 @@ async function confirmAction() {
     <div class="main">
       <div class="toolbar">
         <div class="toolbar-left">
-          <IconButton name="addFolder" primary :title="t('lib.addFolder')" :disabled="store.importing" @click="store.importFolder()" />
-          <IconButton name="addFiles" :title="t('lib.addFiles')" :disabled="store.importing" @click="store.importFiles()" />
-          <IconButton name="remove" :title="t('lib.remove')" :disabled="store.selected.length === 0" @click="store.removeSelected()" />
-          <IconButton name="batch" :title="t('batch.open')" :disabled="store.selected.length === 0" @click="batchOpen = true" />
-          <IconButton name="batchRename" :title="t('rename.open')" :disabled="store.selected.length === 0" @click="renameOpen = true" />
-          <IconButton name="rename" :title="t('lib.rename')" :disabled="store.selected.length === 0" @click="startInlineRename" />
-          <IconButton name="convert" :title="t('convert.open')" :disabled="!store.activeId && store.selected.length === 0" @click="convertOpen = true" />
-          <IconButton name="match" :title="t('match.open')" :disabled="!store.activeId" @click="openMatch" />
-          <IconButton
-            name="batchMatch"
-            :title="batchMatching ? t('match.batchRunning') : t('match.batch')"
-            :disabled="store.selected.length === 0 || batchMatching"
-            @click="startBatchMatch"
-          />
-          <IconButton
-            name="save"
-            :title="t('lib.saveSelected')"
-            :disabled="store.selected.length === 0 || store.saving"
-            @click="requestSave"
-          />
-          <IconButton name="clear" :title="t('lib.clear')" :disabled="store.total === 0" @click="store.clearLibrary()" />
-          <IconButton name="columns" :title="t('lib.columns')" @click="columnsOpen = true" />
+          <div class="group">
+            <IconButton name="addFolder" primary :title="t('lib.addFolder')" :disabled="store.importing" @click="store.importFolder()" />
+            <IconButton name="addFiles" :title="t('lib.addFiles')" :disabled="store.importing" @click="store.importFiles()" />
+          </div>
+
+          <div class="group">
+            <IconButton
+              name="rename"
+              :title="store.renameEditing ? t('lib.renameStop') : t('lib.rename')"
+              :on="store.renameEditing"
+              :disabled="!store.renameEditing && store.selected.length === 0"
+              @click="toggleInlineRename"
+            />
+            <IconButton name="convert" :title="t('convert.open')" :disabled="!store.activeId && store.selected.length === 0" @click="convertOpen = true" />
+            <IconButton name="imageSource" :title="t('match.imageSource')" :disabled="!store.activeId" @click="openSource('cover')" />
+            <IconButton name="lyricSource" :title="t('match.lyricSource')" :disabled="!store.activeId" @click="openSource('lyrics')" />
+            <IconButton name="tagSource" :title="t('match.tagSource')" :disabled="!store.activeId" @click="openSource('tags')" />
+            <IconButton name="match" :title="t('match.open')" :disabled="!store.activeId" @click="openMatch" />
+          </div>
+
+          <div class="group">
+            <IconButton name="batch" :title="t('batch.open')" :disabled="store.selected.length === 0" @click="batchOpen = true" />
+            <IconButton name="batchRename" :title="t('rename.open')" :disabled="store.selected.length === 0" @click="renameOpen = true" />
+            <IconButton
+              name="batchMatch"
+              :title="batchMatching ? t('match.batchRunning') : t('match.batch')"
+              :disabled="store.selected.length === 0 || batchMatching"
+              @click="startBatchMatch"
+            />
+            <IconButton
+              name="save"
+              :title="t('lib.saveSelected')"
+              :disabled="store.selected.length === 0 || store.saving"
+              @click="requestSave"
+            />
+            <IconButton name="remove" :title="t('lib.remove')" :disabled="store.selected.length === 0" @click="store.removeSelected()" />
+            <IconButton name="clear" :title="t('lib.clear')" :disabled="store.total === 0" @click="store.clearLibrary()" />
+          </div>
+
+          <div class="group">
+            <IconButton name="magic" :title="t('match.strategyTitle')" @click="strategyOpen = true" />
+            <IconButton name="columns" :title="t('lib.columns')" @click="columnsOpen = true" />
+          </div>
         </div>
 
         <div class="toolbar-right">
@@ -340,22 +364,6 @@ async function confirmAction() {
             type="search"
             :placeholder="t('lib.search')"
           />
-          <select
-            class="select"
-            :value="store.formatFilter"
-            @change="store.setFormatFilter($event.target.value)"
-          >
-            <option v-for="f in formats" :key="f.value" :value="f.value">
-              {{ f.labelKey ? t(f.labelKey) : f.label }}
-            </option>
-          </select>
-          <button
-            class="button toggle"
-            :class="{ on: store.dirtyOnly }"
-            @click="store.toggleDirtyOnly()"
-          >
-            {{ t("lib.dirtyOnly") }}
-          </button>
           <SettingsMenu />
         </div>
       </div>
@@ -437,7 +445,7 @@ async function confirmAction() {
       @patch="store.patchField"
       @save="store.save"
       @discard="store.discardChanges"
-      @quick-media="openQuickMedia"
+      @quick-media="openSource"
     />
 
     <ColumnPicker :open="columnsOpen" @close="columnsOpen = false" />
@@ -455,12 +463,13 @@ async function confirmAction() {
     <MatchDialog
       :open="matchOpen"
       :track-id="store.activeId"
-      :initial-media="quickMediaKind"
+      :mode="matchMode"
       @close="
         matchOpen = false;
-        quickMediaKind = '';
+        matchMode = 'all';
       "
     />
+    <MatchStrategyDialog :open="strategyOpen" @close="strategyOpen = false" />
     <ConvertDialog
       :open="convertOpen"
       :ids="
@@ -535,6 +544,29 @@ async function confirmAction() {
 .toolbar-right {
   display: flex;
   align-items: center;
+}
+
+/* 竖线按"组"分隔，而不是插裸竖线：工具栏折行时裸竖线会孤立在行首，
+   整组换行才会带着分隔线一起走。 */
+.toolbar-left {
+  gap: 0;
+  row-gap: 8px;
+  flex-wrap: wrap;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.group + .group {
+  margin-left: 14px;
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}
+
+.toolbar-right {
   gap: 8px;
 }
 

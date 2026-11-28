@@ -77,6 +77,10 @@ func Defaults() model.Settings {
 			PreferSynced:    true,
 			CleanOps:        []string{"reorder", "dropEmpty"},
 		},
+		Match: model.MatchSettings{
+			Fields:           DefaultMatchFields(),
+			SkipInstrumental: true,
+		},
 		Cover: model.CoverSettings{
 			Resize: model.ResizeSettings{
 				Enabled:   true,
@@ -128,6 +132,23 @@ func DefaultCapabilities() map[string]map[string]bool {
 		"kuwo":        {"tags": true, "cover": true, "lyrics": false},
 	}
 	return caps
+}
+
+// DefaultMatchFields 返回匹配策略的默认规则：13 个字段全部启用且允许覆盖。
+//
+// 与旧版"匹配默认全量覆盖"一致：升级后不会突然只写一半字段，
+// 用户关掉哪个才不写哪个。
+func DefaultMatchFields() map[string]model.MatchFieldRule {
+	keys := []string{
+		"cover", "lyrics",
+		"title", "artist", "album", "albumArtist", "composer", "lyricist",
+		"genre", "year", "trackNumber", "trackTotal", "discNumber", "discTotal", "comment",
+	}
+	out := make(map[string]model.MatchFieldRule, len(keys))
+	for _, k := range keys {
+		out[k] = model.MatchFieldRule{Enabled: true, Overwrite: true}
+	}
+	return out
 }
 
 // DefaultColumnWidths 返回每列的默认像素宽度。
@@ -229,6 +250,18 @@ func Normalize(s model.Settings) model.Settings {
 	}
 	if v := s.Providers.APIKeys["lastfm"]; v != "" {
 		s.Providers.LastFMAPIKey = v
+	}
+
+	// 旧配置没有 match 段：整段取默认值（包括"跳过伴奏歌词"这一项）。
+	// 已有段只补新增字段，用户关掉过的字段不能被下次启动又打开。
+	if s.Match.Fields == nil {
+		s.Match = d.Match
+	} else {
+		for k, v := range d.Match.Fields {
+			if _, has := s.Match.Fields[k]; !has {
+				s.Match.Fields[k] = v
+			}
+		}
 	}
 
 	if s.Lyrics.DefaultEncoding == "" {

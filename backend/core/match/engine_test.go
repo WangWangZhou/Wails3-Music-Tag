@@ -283,4 +283,41 @@ func TestApplyRejectsBadStrategy(t *testing.T) {
 	}
 }
 
+// TestApplyPartsOf 部件清单的归一化规则：空清单等价于全写，
+// 未知部件被忽略，全是未知部件时退回全写。
+func TestApplyPartsOf(t *testing.T) {
+	all := map[string]bool{
+		model.PartTags:   true,
+		model.PartCover:  true,
+		model.PartLyrics: true,
+	}
+
+	cases := []struct {
+		name  string
+		parts []string
+		want  map[string]bool
+	}{
+		{name: "空清单表示全写", parts: nil, want: all},
+		{name: "只有标签", parts: []string{model.PartTags}, want: map[string]bool{model.PartTags: true}},
+		{name: "封面加歌词", parts: []string{model.PartCover, model.PartLyrics}, want: map[string]bool{model.PartCover: true, model.PartLyrics: true}},
+		{name: "未知部件被忽略", parts: []string{model.PartLyrics, "unknown"}, want: map[string]bool{model.PartLyrics: true}},
+		{name: "全是未知部件时退回全写", parts: []string{"bogus"}, want: all},
+		{name: "重复部件去重", parts: []string{model.PartCover, model.PartCover}, want: map[string]bool{model.PartCover: true}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := applyPartsOf(tc.parts)
+			if len(got) != len(tc.want) {
+				t.Fatalf("部件数量不符: got %v want %v", got, tc.want)
+			}
+			for key := range tc.want {
+				if !got[key] {
+					t.Fatalf("缺少部件 %q: got %v", key, got)
+				}
+			}
+		})
+	}
+}
+
 func strPtr(s string) *string { return &s }

@@ -27,10 +27,18 @@ type CoverAction struct {
 	// Type 是封面类型，3 表示前封面（ID3 APIC 与 FLAC Picture 同义）。
 	// 为 0 时表示"全部类型"，删除时清空所有封面。
 	Type int
+	// From 是"移动"语义：写入前先删掉这个类型的旧图。
+	// 把前封面改成后封面时若只写新类型，文件里会同时留下 3 和 4 两张；
+	// From 让"改类型"真的只是改类型。0 表示不额外删除。
+	From int
 }
 
 // DefaultCoverType 是前封面的类型号，绝大多数播放器只显示这一张。
 const DefaultCoverType = 3
+
+// MaxCoverType 是 ID3 / FLAC 图片类型的上界（0–20，共 21 种）。
+// 超出范围的值写进去只会变成"未知类型"，还不如直接拒绝。
+const MaxCoverType = 20
 
 func applyCoverMP3(t *id3v2.Tag, c CoverAction) {
 	// 先把要保留的封面取出来，再统一清空、回填。
@@ -38,7 +46,8 @@ func applyCoverMP3(t *id3v2.Tag, c CoverAction) {
 	var kept []*id3v2.PictureFrame
 	for _, f := range t.Frames {
 		if pf, ok := f.(*id3v2.PictureFrame); ok {
-			if c.Type == 0 || int(pf.PictureType) == c.Type {
+			pt := int(pf.PictureType)
+			if c.Type == 0 || pt == c.Type || (c.From != 0 && pt == c.From) {
 				continue
 			}
 			kept = append(kept, pf)
@@ -66,7 +75,8 @@ func applyCoverFLAC(fl *flac.File, c CoverAction) {
 	blocks := make([]flac.Block, 0, len(fl.Blocks)+1)
 	for _, b := range fl.Blocks {
 		if p, ok := b.(*flac.Picture); ok {
-			if c.Type == 0 || int(p.PictureType) == c.Type {
+			pt := int(p.PictureType)
+			if c.Type == 0 || pt == c.Type || (c.From != 0 && pt == c.From) {
 				continue
 			}
 		}

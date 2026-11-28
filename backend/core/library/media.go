@@ -163,6 +163,59 @@ func thumbPut(k thumbKey, v string) {
 // 图片在这里就按三级约束压好，保存时不必再解码一次，
 // 用户在预览里看到的也就是最终会写进文件的字节。
 func (s *Store) StageCover(id string, data []byte, opt cover.Options) (*model.StageResult, error) {
+	return s.stageCoverAs(id, data, opt, tag.DefaultCoverType, 0)
+}
+
+// StageCoverType 把当前封面改成另一种类型，图片内容不动。
+//
+// 用"移动"语义：旧类型那张会被删掉。只写新类型会让文件里同时留下
+// 3 和 4 两张一模一样的图，用户以为"改了类型"结果多出一张。
+func (s *Store) StageCoverType(id string, picType int) (*model.StageResult, error) {
+	if picType < 0 || picType > tag.MaxCoverType {
+		return nil, model.NewError(model.CodeInvalidInput, id, "封面类型超出范围")
+	}
+	current, err := s.Cover(id)
+	if err != nil {
+		return nil, err
+	}
+	data, decErr := base64.StdEncoding.DecodeString(current.Base64)
+	if decErr != nil {
+		return nil, model.WrapError(model.CodeCorrupted, id, "封面数据损坏", decErr)
+	}
+	return s.stageCoverRaw(id, data, current.MIME, picType, current.Type)
+}
+
+// StageCoverFromPicture 把文件里已有的另一张图提升为前封面。
+//
+// 典型场景：一首歌里同时存了正面、封底、艺人照，用户想换成正面的另一张。
+// 选中的那张被写成前封面，它原本的类型随之移除，不会留下重复内容。
+func (s *Store) StageCoverFromPicture(id string, index int) (*model.StageResult, error) {
+	it := s.item(id)
+	if it == nil {
+		return nil, model.NewError(model.CodeNotFound, id, "曲目已不在列表中")
+	}
+	s.mu.RLock()
+	path := it.path
+	s.mu.RUnlock()
+
+	pic, err := tag.ReadCoverAt(path, index)
+	if err != nil {
+		return nil, err
+	}
+	return s.stageCoverRaw(id, pic.Data, pic.MIME, tag.DefaultCoverType, pic.Type)
+}
+
+func (s *Store) stageCoverAs(id string, data []byte, opt cover.Options, picType, from int) (*model.StageResult, error) {
+	res, err := cover.Compress(data, opt)
+	if err != nil {
+		return nil, err
+	}
+	return s.stageCoverRaw(id, res.Data, res.MIME, picType, from)
+}
+
+// stageCoverRaw 直接暂存已处理好的字节：不再压缩一次，
+// 否则"只改类型"会把原图重新压一遍，越改越糊。
+func (s *Store) stageCoverRaw(id string, data []byte, mime string, picType, from int) (*model.StageResult, error) {
 	it := s.item(id)
 	if it == nil {
 		return nil, model.NewError(model.CodeNotFound, id, "曲目已不在列表中")
@@ -171,18 +224,15 @@ func (s *Store) StageCover(id string, data []byte, opt cover.Options) (*model.St
 		return nil, err
 	}
 
-	res, err := cover.Compress(data, opt)
-	if err != nil {
-		return nil, err
-	}
-
+	w, h := cover.SizeOf(data)
 	s.mu.Lock()
 	it.pendingCover = &tag.CoverAction{
-		Data: res.Data,
-		MIME: res.MIME,
-		Type: tag.DefaultCoverType,
+		Data: data,
+		MIME: mime,
+		Type: picType,
+		From: from,
 	}
-	it.pendingCoverW, it.pendingCoverH = res.Width, res.Height
+	it.pendingCoverW, it.pendingCoverH = w, h
 	it.refreshDirty()
 	track := it.view()
 	s.mu.Unlock()
@@ -190,12 +240,12 @@ func (s *Store) StageCover(id string, data []byte, opt cover.Options) (*model.St
 	return &model.StageResult{
 		Track: track,
 		Cover: &model.CoverData{
-			MIME:   res.MIME,
-			Base64: base64.StdEncoding.EncodeToString(res.Data),
-			Width:  res.Width,
-			Height: res.Height,
-			Size:   len(res.Data),
-			Type:   tag.DefaultCoverType,
+			MIME:   mime,
+			Base64: base64.StdEncoding.EncodeToString(data),
+			Width:  w,
+			Height: h,
+			Size:   len(data),
+			Type:   picType,
 			Staged: true,
 		},
 		Dirty: true,

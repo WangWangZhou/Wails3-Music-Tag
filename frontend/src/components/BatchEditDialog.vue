@@ -15,8 +15,10 @@ const store = useLibraryStore();
 
 // 字段清单与后端 FieldPatch 一一对应。type 决定空值语义：
 // 文本空串表示"清空"，数字 0 表示"未设置"。
+//
+// 标题不在这里：批量填标题几乎必然把整批曲目写成同一个名字，
+// 属于"一按就毁一批数据"的操作。单条标题请用编辑面板或重命名。
 const FIELDS = [
-  { key: "title", labelKey: "lib.colTitle", type: "text" },
   { key: "artist", labelKey: "lib.colArtist", type: "text" },
   { key: "album", labelKey: "lib.album", type: "text" },
   { key: "albumArtist", labelKey: "lib.albumArtist", type: "text" },
