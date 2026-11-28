@@ -21,6 +21,9 @@ const props = defineProps({
   renameDrafts: { type: Object, default: () => ({}) },
   renameErrors: { type: Object, default: () => ({}) },
   renameFocusId: { type: String, default: "" },
+  // 有弹层在前台时关掉方向键导航：用户正在匹配面板里翻候选，
+  // 底下的列表跟着动会让人分不清焦点在哪。
+  shortcuts: { type: Boolean, default: true },
 });
 
 const emit = defineEmits([
@@ -169,6 +172,65 @@ function onRowMenu(event, item) {
   emit("row-menu", { id: item.id, x: event.clientX, y: event.clientY });
 }
 
+// ---------- 键盘导航 ----------
+// 监听挂在 document 上而不是列表容器：行本身不可聚焦（虚拟滚动会
+// 反复销毁重建），焦点通常停在 body 或工具栏按钮上，容器收不到按键。
+//
+// 只移动"选中行"（activeId），绝不碰勾选框——勾选是批量操作的前提，
+// 用方向键顺手改掉它会让人在不知情的情况下保存一批文件。
+function scrollRowIntoView(index) {
+  const el = scroller.value;
+  if (!el) return;
+  const top = index * ROW;
+  const bottom = top + ROW;
+  if (top < el.scrollTop) el.scrollTop = top;
+  else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+}
+
+function onKeydown(event) {
+  if (!props.shortcuts || event.defaultPrevented) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const target = event.target;
+  const tag = target?.tagName;
+  // 输入态一律让给浏览器：搜索框里的上下键要能移动光标。
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+  // 行内重命名时上下键属于「在多行之间跳」，不是移光标。
+  if (props.renameEditing) return;
+
+  const items = props.items;
+  if (items.length === 0) return;
+  const current = items.findIndex((item) => item.id === props.activeId);
+
+  let next;
+  switch (event.key) {
+    case "ArrowDown":
+      next = current < 0 ? 0 : current + 1;
+      break;
+    case "ArrowUp":
+      next = current < 0 ? items.length - 1 : current - 1;
+      break;
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = items.length - 1;
+      break;
+    default:
+      return;
+  }
+
+  if (next < 0 || next >= items.length) {
+    // 到底了还有下一页就先取，让下一次按键能继续往下走。
+    if (event.key === "ArrowDown" && items.length < props.total) emit("load-more");
+    return;
+  }
+
+  event.preventDefault();
+  if (next === current) return;
+  emit("activate", items[next].id);
+  scrollRowIntoView(next);
+}
+
 onMounted(() => {
   observer = new ResizeObserver((entries) => {
     const rect = entries[0].contentRect;
@@ -176,10 +238,12 @@ onMounted(() => {
     tableWidth.value = rect.width || 0;
   });
   if (scroller.value) observer.observe(scroller.value);
+  document.addEventListener("keydown", onKeydown);
 });
 
 onBeforeUnmount(() => {
   if (observer) observer.disconnect();
+  document.removeEventListener("keydown", onKeydown);
   stopResize();
 });
 

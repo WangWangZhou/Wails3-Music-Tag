@@ -118,6 +118,10 @@ type UISettings struct {
 	// ColumnWidthMode 取 "auto" 或 "fixed"。
 	// auto 按窗口宽度拉伸列宽，默认铺满；fixed 保留像素宽度，列多时横向滚动。
 	ColumnWidthMode string `json:"columnWidthMode"`
+	// EditorSide 是标签编辑卡片停靠的一侧，取 "right"（默认）或 "left"。
+	// 放在设置里而不是 localStorage：布局偏好要跟配置一起走，
+	// 与列宽同一个理由。
+	EditorSide string `json:"editorSide"`
 }
 
 // HistorySettings 是历史快照的容量与内容策略。

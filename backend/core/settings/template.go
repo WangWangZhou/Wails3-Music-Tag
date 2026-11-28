@@ -128,7 +128,9 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
     "columnOrder": ["fileName", "dir", "format", "title", "artist", "album", "albumArtist", "year", "trackNumber", "genre", "composer", "lyricist", "comment", "cover", "lyrics", "bitDepth", "channels", "sampleRate", "bitrate", "duration", "modTime", "status"],
     "visibleColumns": ["fileName", "title", "artist", "album", "format", "duration", "bitrate", "status"],
     // auto 按窗口铺满；fixed 保持下方 columnWidths 的像素宽度，列多时横向滚动
-    "columnWidthMode": "auto"
+    "columnWidthMode": "auto",
+    // 标签编辑卡片停靠的一侧：right（默认）或 left，也可以直接把卡片拖过去
+    "editorSide": "right"
   },
 
   // 历史快照：容量按"数据库 + 封面文件"合计计算

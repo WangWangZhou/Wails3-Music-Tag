@@ -54,6 +54,8 @@ export const useLibraryStore = defineStore("library", {
     activeId: "",
     detail: null,
     detailLoading: false,
+    // 方向键连按时会并发多次 GetTrack，先发后到会把详情盖成上一首。
+    detailToken: 0,
 
     stats: { total: 0, probed: 0, dirtyCount: 0, failed: 0 },
 
@@ -278,17 +280,20 @@ export const useLibraryStore = defineStore("library", {
         this.detail = null;
         return;
       }
+      const token = ++this.detailToken;
       this.detailLoading = true;
       try {
         const detail = await LibraryService.GetTrack(id);
+        if (token !== this.detailToken) return;
         this.detail = detail;
         this.mergeRow(detail?.track);
         await this.refreshStats();
       } catch (err) {
+        if (token !== this.detailToken) return;
         this.detail = null;
         this.error = describeError(err);
       } finally {
-        this.detailLoading = false;
+        if (token === this.detailToken) this.detailLoading = false;
       }
     },
 

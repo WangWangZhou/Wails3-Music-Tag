@@ -106,6 +106,7 @@ func Defaults() model.Settings {
 			VisibleColumns:  []string{"fileName", "title", "artist", "album", "format", "duration", "bitrate", "status"},
 			ColumnWidths:    DefaultColumnWidths(),
 			ColumnWidthMode: "auto",
+			EditorSide:      "right",
 		},
 		History: model.HistorySettings{
 			LimitBytes:       limit,
@@ -331,6 +332,11 @@ func Normalize(s model.Settings) model.Settings {
 	if !validColumnWidthMode(s.UI.ColumnWidthMode) {
 		s.UI.ColumnWidthMode = d.UI.ColumnWidthMode
 	}
+	// 编辑卡片停靠侧只有左右两种，手改出错时回落默认，
+	// 不值得为一个纯外观字段让整份设置报错。
+	if s.UI.EditorSide != "left" && s.UI.EditorSide != "right" {
+		s.UI.EditorSide = d.UI.EditorSide
+	}
 	if s.UI.ColumnWidths == nil {
 		s.UI.ColumnWidths = d.UI.ColumnWidths
 	} else {
@@ -377,6 +383,10 @@ func Validate(s model.Settings) error {
 	}
 	if !validColumnWidthMode(s.UI.ColumnWidthMode) {
 		return model.NewError(model.CodeInvalidInput, "ui.columnWidthMode", "列宽模式只能是 auto 或 fixed")
+	}
+	// 空串表示旧配置还没这一项，交给 Normalize 补默认值。
+	if s.UI.EditorSide != "" && s.UI.EditorSide != "left" && s.UI.EditorSide != "right" {
+		return model.NewError(model.CodeInvalidInput, "ui.editorSide", "编辑卡片只能停靠在 left 或 right")
 	}
 	return nil
 }

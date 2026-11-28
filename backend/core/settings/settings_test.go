@@ -466,6 +466,37 @@ func TestOpenBackfillsMissingMatchSection(t *testing.T) {
 	}
 }
 
+// 编辑卡片停靠侧：默认右侧，非法值收敛到默认，合法值原样保留。
+func TestEditorSideNormalize(t *testing.T) {
+	if got := Defaults().UI.EditorSide; got != "right" {
+		t.Fatalf("默认停靠侧应为 right: %q", got)
+	}
+
+	s := Defaults()
+	s.UI.EditorSide = "top"
+	if got := Normalize(s).UI.EditorSide; got != "right" {
+		t.Fatalf("非法值应回落 right: %q", got)
+	}
+
+	s = Defaults()
+	s.UI.EditorSide = "left"
+	if got := Normalize(s).UI.EditorSide; got != "left" {
+		t.Fatalf("left 应原样保留: %q", got)
+	}
+
+	m, _ := tempManager(t)
+	if _, err := m.Update(map[string]any{"ui": map[string]any{"editorSide": "top"}}); err == nil {
+		t.Fatal("非法停靠侧应被拒绝")
+	}
+	next, err := m.Update(map[string]any{"ui": map[string]any{"editorSide": "left"}})
+	if err != nil {
+		t.Fatalf("更新失败: %v", err)
+	}
+	if next.UI.EditorSide != "left" {
+		t.Fatalf("停靠侧未生效: %q", next.UI.EditorSide)
+	}
+}
+
 func TestSearchLimitAndCapabilities(t *testing.T) {
 	m, _ := tempManager(t)
 	if _, err := m.Update(map[string]any{"providers": map[string]any{"searchLimit": 999}}); err == nil {

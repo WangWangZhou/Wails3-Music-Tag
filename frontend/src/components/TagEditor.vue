@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import CoverPanel from "@/components/CoverPanel.vue";
@@ -13,11 +13,61 @@ const props = defineProps({
   saving: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["patch", "save", "discard", "quick-media"]);
+const emit = defineEmits([
+  "patch",
+  "save",
+  "discard",
+  "quick-media",
+  "dock-start",
+  "dock-hover",
+  "dock",
+]);
 const { t } = useI18n();
 const store = useLibraryStore();
 
 const tab = ref("tag");
+
+// ---------- 拖动停靠 ----------
+// 卡片停在哪一侧由父级用 CSS order 控制，这里只负责判断"松手落在哪一半"。
+// 必须用 pointer capture：指针一旦移出卡片，不捕获就收不到后续事件，
+// 拖到一半会静默中断。
+let dockDrag = null;
+// 卡片自身的"正在搬运"视觉：目标侧的高亮由父级画，这里只把原件变淡，
+// 否则用户会以为它已经被放到对面了。
+const dragging = ref(false);
+
+function sideOf(event) {
+  return event.clientX < window.innerWidth / 2 ? "left" : "right";
+}
+
+function onGripDown(event) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  dockDrag = { pointerId: event.pointerId };
+  dragging.value = true;
+  event.currentTarget.setPointerCapture?.(event.pointerId);
+  emit("dock-start");
+}
+
+function onGripMove(event) {
+  if (!dockDrag || event.pointerId !== dockDrag.pointerId) return;
+  emit("dock-hover", sideOf(event));
+}
+
+function onGripUp(event) {
+  if (!dockDrag || event.pointerId !== dockDrag.pointerId) return;
+  dockDrag = null;
+  dragging.value = false;
+  event.currentTarget.releasePointerCapture?.(event.pointerId);
+  emit("dock", sideOf(event));
+}
+
+function onGripCancel(event) {
+  if (!dockDrag || event.pointerId !== dockDrag.pointerId) return;
+  dockDrag = null;
+  dragging.value = false;
+  emit("dock", null);
+}
 
 const form = reactive({
   title: "",
@@ -46,23 +96,35 @@ watch(
   { immediate: true, deep: false }
 );
 
-// 换歌时清掉上一首的封面与歌词，否则会短暂显示错的内容。
+// 换歌时先清掉上一首的封面与歌词，否则会短暂显示错的内容。
+// 读取本身延迟一点：方向键连续掠过时每首都读一张图会明显拖慢列表，
+// 停下来才真正去读，掠过的不读。
+let mediaTimer = null;
+
 watch(
   () => props.detail?.track?.id,
   (id) => {
     store.cover = null;
     store.lyrics = null;
+    if (mediaTimer) clearTimeout(mediaTimer);
     if (!id) return;
-    ensureMedia(id);
+    mediaTimer = setTimeout(() => {
+      // 定时器到点时可能已经又换了一首，只读当前这首。
+      if (props.detail?.track?.id === id) ensureMedia(id);
+    }, 90);
   }
 );
 
-// 切页或换歌后补齐缺的媒体。标签页现在同时显示歌词预览与封面方框，
-// 两者都缺就不能只挑一个读；已加载过的直接复用，不重复读盘。
+// 切页时补读缺的那一项。已经加载过的直接复用，不重复读盘。
 watch(tab, () => {
   const id = props.detail?.track?.id;
   if (!id) return;
+  if (mediaTimer) clearTimeout(mediaTimer);
   ensureMedia(id);
+});
+
+onBeforeUnmount(() => {
+  if (mediaTimer) clearTimeout(mediaTimer);
 });
 
 function ensureMedia(id) {
@@ -139,12 +201,27 @@ function formatSize(bytes) {
 </script>
 
 <template>
-  <aside class="editor">
+  <aside class="editor" :class="{ dragging }">
     <header class="head">
-      <div class="head-text">
-        <h2 class="title">{{ t("lib.editor") }}</h2>
-        <p v-if="track" class="subtitle" :title="track.path">{{ track.fileName }}</p>
-        <p v-else class="subtitle muted">{{ t("lib.editorEmpty") }}</p>
+      <div class="head-left">
+        <button
+          type="button"
+          class="grip"
+          :title="t('lib.dragHandle')"
+          @pointerdown="onGripDown"
+          @pointermove="onGripMove"
+          @pointerup="onGripUp"
+          @pointercancel="onGripCancel"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M8 7h2M14 7h2M8 12h2M14 12h2M8 17h2M14 17h2" />
+          </svg>
+        </button>
+        <div class="head-text">
+          <h2 class="title">{{ t("lib.editor") }}</h2>
+          <p v-if="track" class="subtitle" :title="track.path">{{ track.fileName }}</p>
+          <p v-else class="subtitle muted">{{ t("lib.editorEmpty") }}</p>
+        </div>
       </div>
       <div v-if="track" class="head-actions">
         <IconButton
@@ -402,6 +479,59 @@ function formatSize(bytes) {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
   flex: none;
+}
+
+.head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* 拖动中：原件变淡 + 虚线框，明确"它正在被搬走"而不是已经就位。 */
+.editor.dragging {
+  opacity: 0.55;
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+
+/* 抓手：按住可把整张卡片拖到另一侧。
+   touch-action: none 是必需的，否则触屏拖动会先触发页面滚动。 */
+.grip {
+  flex: none;
+  width: 18px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  touch-action: none;
+}
+
+.grip:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.grip svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 单列堆叠时左右无意义，抓手直接收起来。 */
+@media (max-width: 1080px) {
+  .grip {
+    display: none;
+  }
 }
 
 .head-text {

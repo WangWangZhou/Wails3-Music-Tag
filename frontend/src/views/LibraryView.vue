@@ -11,12 +11,14 @@ import IconButton from "@/components/IconButton.vue";
 import MatchDialog from "@/components/MatchDialog.vue";
 import MatchStrategyDialog from "@/components/MatchStrategyDialog.vue";
 import RenameDialog from "@/components/RenameDialog.vue";
+import SearchPanel from "@/components/SearchPanel.vue";
 import SettingsMenu from "@/components/SettingsMenu.vue";
 import TrackTable from "@/components/TrackTable.vue";
 import TagEditor from "@/components/TagEditor.vue";
 import { useColumnsStore } from "@/stores/columns";
 import { useLibraryStore } from "@/stores/library";
 import { useMatchStore } from "@/stores/match";
+import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
 import { useRouter } from "vue-router";
 
@@ -24,10 +26,32 @@ const { t } = useI18n();
 const store = useLibraryStore();
 const columns = useColumnsStore();
 const match = useMatchStore();
+const settings = useSettingsStore();
 const toast = useToastStore();
 const router = useRouter();
 
 const keywordInput = ref("");
+const searchOpen = ref(false);
+
+// ---------- 编辑卡片停靠 ----------
+// 侧别存在 settings.ui.editorSide 里，与列宽同一个理由：布局要跟配置走。
+// 拖动过程中 docking 记的是"松手会落在哪一侧"，用来画全窗口的落点提示。
+const editorSide = computed(() => (settings.ui.editorSide === "left" ? "left" : "right"));
+const docking = ref(null);
+
+function onDockStart() {
+  docking.value = editorSide.value;
+}
+
+function onDockHover(side) {
+  docking.value = side;
+}
+
+async function onDock(side) {
+  docking.value = null;
+  if (!side || side === editorSide.value) return;
+  await settings.update({ ui: { editorSide: side } });
+}
 const batchOpen = ref(false);
 const renameOpen = ref(false);
 const matchOpen = ref(false);
@@ -124,6 +148,20 @@ let debounceTimer = null;
 
 const showEmpty = computed(() => !store.loading && store.total === 0);
 
+// 有弹层在前台时不能把方向键交给列表：用户正在匹配面板里翻候选，
+// 底下的列表跟着动会让人分不清焦点在哪。
+const anyDialogOpen = computed(
+  () =>
+    batchOpen.value ||
+    renameOpen.value ||
+    matchOpen.value ||
+    strategyOpen.value ||
+    convertOpen.value ||
+    columnsOpen.value ||
+    Boolean(savePreview.value) ||
+    Boolean(pending.value)
+);
+
 // 输入即筛，但必须防抖：每敲一个字符就跨一次绑定做全量过滤，
 // 在一万首的曲库上会明显掉帧。
 watch(keywordInput, (value) => {
@@ -132,6 +170,13 @@ watch(keywordInput, (value) => {
     store.setKeyword(value.trim());
   }, 220);
 });
+
+// 回车与"清除"跳过防抖：前者是明确的"就查这个"，
+// 后者留着旧结果会让人以为没清掉。
+function applyKeyword(value) {
+  if (debounceTimer) clearTimeout(debounceTimer);
+  store.setKeyword(String(value ?? "").trim());
+}
 
 // 提示不再占据表格上方的固定高度：消息到了右下角 toast 与状态栏，
 // error 仍留在 store 里供其他组件读取，只是不再渲染横幅。
@@ -308,7 +353,7 @@ async function confirmAction() {
 </script>
 
 <template>
-  <div class="workspace">
+  <div class="workspace" :class="{ 'editor-left': editorSide === 'left' }">
     <div class="main">
       <div class="toolbar">
         <div class="toolbar-left">
@@ -358,11 +403,11 @@ async function confirmAction() {
         </div>
 
         <div class="toolbar-right">
-          <input
+          <SearchPanel
             v-model="keywordInput"
-            class="search"
-            type="search"
-            :placeholder="t('lib.search')"
+            v-model:open="searchOpen"
+            :total="store.total"
+            @flush="applyKeyword"
           />
           <SettingsMenu />
         </div>
@@ -426,6 +471,7 @@ async function confirmAction() {
         :rename-drafts="store.renameDrafts"
         :rename-errors="store.renameErrors"
         :rename-focus-id="store.renameFocusId"
+        :shortcuts="!anyDialogOpen && !searchOpen"
         @activate="store.activate"
         @toggle-select="store.toggleSelect"
         @select-all="store.selectAllVisible"
@@ -446,7 +492,21 @@ async function confirmAction() {
       @save="store.save"
       @discard="store.discardChanges"
       @quick-media="openSource"
+      @dock-start="onDockStart"
+      @dock-hover="onDockHover"
+      @dock="onDock"
     />
+
+    <!-- 拖动编辑卡片时的落点提示：盖住整个窗口的左右半区，
+         指针事件穿透，否则会打断卡片上的 pointermove。 -->
+    <div v-if="docking" class="dock-layer">
+      <div class="dock-zone" :class="{ on: docking === 'left' }">
+        <span>{{ t("lib.dockLeft") }}</span>
+      </div>
+      <div class="dock-zone" :class="{ on: docking === 'right' }">
+        <span>{{ t("lib.dockRight") }}</span>
+      </div>
+    </div>
 
     <ColumnPicker :open="columnsOpen" @close="columnsOpen = false" />
     <BatchEditDialog
@@ -513,13 +573,60 @@ async function confirmAction() {
 
 <style scoped>
 .workspace {
+  --editor-w: 372px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 372px;
+  grid-template-columns: minmax(0, 1fr) var(--editor-w);
   gap: 14px;
   padding: 14px 16px;
   min-height: 0;
   height: 100%;
   box-sizing: border-box;
+}
+
+/* 停靠在左侧：只换列宽定义，再用 order 把两块换位，
+   DOM 顺序不变，键盘 Tab 与读屏顺序也就不会跟着翻。 */
+.workspace.editor-left {
+  grid-template-columns: var(--editor-w) minmax(0, 1fr);
+}
+
+.workspace.editor-left .main {
+  order: 2;
+}
+
+.workspace.editor-left :deep(.editor) {
+  order: 1;
+}
+
+/* ---------- 拖动停靠的落点提示 ---------- */
+.dock-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  padding: 14px 16px;
+  /* 必须穿透：否则遮罩会抢走卡片上的 pointermove，拖拽中途就断了。 */
+  pointer-events: none;
+}
+
+.dock-zone {
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: rgba(16, 20, 28, 0.04);
+  color: var(--text-3);
+  font-size: 13px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.dock-zone.on {
+  opacity: 1;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .main {
@@ -574,22 +681,6 @@ async function confirmAction() {
    齿轮就会掉到左边。auto 外边距让右侧控件组无论在第几行都贴着右边。 */
 .toolbar-right {
   margin-left: auto;
-}
-
-.search {
-  width: 240px;
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
-}
-
-.search:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .select {
@@ -737,9 +828,11 @@ async function confirmAction() {
   gap: 10px;
 }
 
-/* 窄窗口折叠为单列：编辑器跑到列表下方，避免挤压表格列宽。 */
+/* 窄窗口折叠为单列：编辑器跑到列表下方，避免挤压表格列宽。
+   editor-left 的选择器优先级更高，必须一起列出来，否则窄屏仍是两列。 */
 @media (max-width: 1080px) {
-  .workspace {
+  .workspace,
+  .workspace.editor-left {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(320px, 1fr) auto;
   }
