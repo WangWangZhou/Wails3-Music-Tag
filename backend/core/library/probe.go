@@ -150,6 +150,10 @@ func (s *Store) Detail(id string) (*model.TrackDetail, error) {
 		return nil, err
 	}
 
+	// 歌词不在 Document 里，只能单独读一次；封面摘要已经在 doc 中。
+	// 这两项必须在锁外算好，否则持着全局锁读盘会拖慢整张曲库。
+	hasLyrics := lyricPresent(path)
+
 	s.mu.Lock()
 	// 有未保存修改时绝不覆盖内存标签：用户点了别的行又点回来，
 	// 或者反解刚写入、还没保存，再读一次盘就会把改动悄悄丢掉。
@@ -159,6 +163,11 @@ func (s *Store) Detail(id string) (*model.TrackDetail, error) {
 		it.base = doc.Fields
 		it.tagsRead = true
 	}
+	// 封面/歌词标记描述的是磁盘状态，与脏标记无关，每次都回填。
+	// 不填就会留下死角：Detail 把 tagsRead 置真后，ensureTagsLoaded 会短路，
+	// 这两个标记便永远停在 false，列表里"封面/歌词"两列一直是"无"。
+	it.hasCover = len(doc.Pictures) > 0
+	it.hasLyrics = hasLyrics
 	track := it.view()
 	s.mu.Unlock()
 

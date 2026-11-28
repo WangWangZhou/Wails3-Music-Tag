@@ -165,6 +165,97 @@ func TestRenameFollowsLRC(t *testing.T) {
 	}
 }
 
+func TestDirectRenameKeepsExtension(t *testing.T) {
+	dir := t.TempDir()
+	path := copySample(t, dir)
+	ext := filepath.Ext(path)
+
+	store := NewStore(filepath.Join(dir, "cache.json"), nil)
+	if _, _, err := store.Add(path); err != nil {
+		t.Fatalf("加入曲库失败: %v", err)
+	}
+	id := store.Query(model.ListQuery{}).Items[0].ID
+
+	// 只给主干名：扩展名必须由后端原样保留，否则改个名字就换了容器。
+	req := model.RenameRequest{
+		IDs: []string{id}, Mode: model.RenameDirect,
+		Names: map[string]string{id: "新的文件名"},
+	}
+	h, _ := task.NewManager(nil).Begin(task.KindRename, 1)
+	if report := store.ApplyRename(h.Context(), req, h); report.Renamed != 1 {
+		t.Fatalf("改名失败: %+v", report)
+	}
+
+	want := filepath.Join(dir, "新的文件名"+ext)
+	if _, err := os.Stat(want); err != nil {
+		t.Fatalf("新文件不存在: %v", err)
+	}
+	// id 不变是行内编辑能安全刷新的前提。
+	track, ok := store.Get(id)
+	if !ok || track.Path != want {
+		t.Fatalf("路径未按预期更新: %+v", track)
+	}
+}
+
+func TestDirectRenameRejectsExistingName(t *testing.T) {
+	dir := t.TempDir()
+	path := copySample(t, dir)
+	ext := filepath.Ext(path)
+
+	store := NewStore(filepath.Join(dir, "cache.json"), nil)
+	_, _, _ = store.Add(path)
+	id := store.Query(model.ListQuery{}).Items[0].ID
+
+	occupied := filepath.Join(dir, "已被占用"+ext)
+	if err := os.WriteFile(occupied, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 与模板模式不同：直接输入的名字撞名必须报错，不能悄悄加 (2)。
+	req := model.RenameRequest{
+		IDs: []string{id}, Mode: model.RenameDirect,
+		Names: map[string]string{id: "已被占用"},
+	}
+	previews, err := store.PreviewRename(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if previews[0].Skipped == "" {
+		t.Fatalf("撞名应跳过而不是消歧: %+v", previews[0])
+	}
+
+	h, _ := task.NewManager(nil).Begin(task.KindRename, 1)
+	report := store.ApplyRename(h.Context(), req, h)
+	if report.Renamed != 0 || len(report.Skipped) != 1 {
+		t.Fatalf("撞名不应改名: %+v", report)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("原文件不应被移动")
+	}
+}
+
+func TestDirectRenameRejectsExtensionChange(t *testing.T) {
+	dir := t.TempDir()
+	path := copySample(t, dir)
+
+	store := NewStore(filepath.Join(dir, "cache.json"), nil)
+	_, _, _ = store.Add(path)
+	id := store.Query(model.ListQuery{}).Items[0].ID
+
+	// 用户把扩展名一起打进来且与原格式不符：拒绝，避免"改名换容器"。
+	req := model.RenameRequest{
+		IDs: []string{id}, Mode: model.RenameDirect,
+		Names: map[string]string{id: "换个名字.ogg"},
+	}
+	previews, err := store.PreviewRename(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if previews[0].Skipped == "" {
+		t.Fatalf("改扩展名应被拒绝: %+v", previews[0])
+	}
+}
+
 func TestParseWritesBackOnlyMatchedFields(t *testing.T) {
 	dir := t.TempDir()
 	path := copySample(t, dir)

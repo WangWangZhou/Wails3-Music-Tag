@@ -11,6 +11,10 @@ type RenameMode string
 const (
 	RenameByTemplate RenameMode = "template"
 	RenameByRegex    RenameMode = "regex"
+	// RenameDirect 是"用户直接给出名字"的模式，供表格行内重命名使用。
+	// 与模板模式的关键差别：撞名时报错而不是自动加序号——用户打出来的
+	// 名字是明确的意图，悄悄变成 "歌名 (2)" 会让他以为改错了。
+	RenameDirect RenameMode = "direct"
 )
 
 // RenameRequest 是重命名与反向解析共用的入参。
@@ -28,6 +32,9 @@ type RenameRequest struct {
 	Mappings map[string]string `json:"mappings"`
 	// FollowFiles 为真时连带同名的 .lrc 与图片文件一起改名。
 	FollowFiles bool `json:"followFiles"`
+	// Names 只在 RenameDirect 模式下使用：键是曲目 id，值是新的主干名。
+	// 只收主干名是刻意的——扩展名跟着原文件走，避免"打错一个字母改了容器格式"。
+	Names map[string]string `json:"names"`
 }
 
 // RenamePreview 是单条改名的预演结果。
@@ -69,9 +76,9 @@ type RenameReport struct {
 // Patch 只包含成功解析到的字段：解析不到的字段绝不能进补丁，
 // 否则一次"格式猜错"就会把整批标签清空。
 type ParsePreview struct {
-	ID       string    `json:"id"`
-	FileName string    `json:"fileName"`
-	Fields   TagFields `json:"fields"`
+	ID       string     `json:"id"`
+	FileName string     `json:"fileName"`
+	Fields   TagFields  `json:"fields"`
 	Patch    FieldPatch `json:"patch"`
 	// Missing 列出模板里出现、但文件名中没匹配到的字段。
 	Missing []string `json:"missing"`
@@ -86,8 +93,8 @@ type Placeholder struct {
 
 // TemplateCheck 是模板合法性检查结果，供用户在输入时即时校验。
 type TemplateCheck struct {
-	OK       bool     `json:"ok"`
-	Unknown  []string `json:"unknown"`
-	Message  string   `json:"message,omitempty"`
-	Sample   string   `json:"sample"`
+	OK      bool     `json:"ok"`
+	Unknown []string `json:"unknown"`
+	Message string   `json:"message,omitempty"`
+	Sample  string   `json:"sample"`
 }

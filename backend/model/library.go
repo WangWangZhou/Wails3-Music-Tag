@@ -104,3 +104,17 @@ type ScanReport struct {
 	Skipped int    `json:"skipped"`
 	Failed  int    `json:"failed"`
 }
+
+// DeleteReport 是删除文件的逐条结果。
+//
+// Trashed 与 Deleted 分开统计：永久删除必须出现在界面上，
+// 不能让它看起来和"进回收站"是同一件事。
+type DeleteReport struct {
+	Trashed int             `json:"trashed"`
+	Deleted int             `json:"deleted"`
+	Failed  int             `json:"failed"`
+	Errors  []SaveItemError `json:"errors"`
+	// TrashUnavailable 为真表示回收站不可用（Linux 缺 gio、Android 无回收站等）。
+	// 前端只有在它为真时才应该询问用户是否改为永久删除。
+	TrashUnavailable bool `json:"trashUnavailable"`
+}

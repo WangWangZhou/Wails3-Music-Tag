@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 
 import ProviderConfigDialog from "@/components/ProviderConfigDialog.vue";
 import { SUPPORTED_LOCALES } from "@/locales";
@@ -8,6 +9,7 @@ import { useMatchStore } from "@/stores/match";
 import { useSettingsStore } from "@/stores/settings";
 
 const { t, locale } = useI18n();
+const router = useRouter();
 const settings = useSettingsStore();
 const match = useMatchStore();
 
@@ -128,8 +130,11 @@ async function toggleKeepMtime(event) {
 <template>
   <div class="page">
     <header class="head">
-      <h1 class="title">{{ t("settings.title") }}</h1>
-      <p class="sub">{{ t("settings.sub") }}</p>
+      <div>
+        <h1 class="title">{{ t("settings.title") }}</h1>
+        <p class="sub">{{ t("settings.sub") }}</p>
+      </div>
+      <button class="button" @click="router.push('/library')">{{ t("settings.back") }}</button>
     </header>
 
     <p v-if="settings.error" class="banner banner-error" @click="settings.error = ''">
@@ -359,6 +364,14 @@ async function toggleKeepMtime(event) {
   text-align: center;
   font-size: 12px;
   color: var(--text-2);
+}
+
+/* 顶栏取消后，设置页需要自己的返回入口，否则只能靠菜单再点一次曲库。 */
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .title {

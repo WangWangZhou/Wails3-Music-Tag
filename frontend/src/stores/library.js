@@ -8,6 +8,13 @@ import { describeError } from "@/utils/error";
 // 一次取 300 行。太小会让滚动频繁触发分页，太大则首次渲染变慢。
 const PAGE_SIZE = 300;
 
+// stemOf 去掉最后一个扩展名。规则与后端 filepath.Ext 一致：
+// 只有位于首字符之后的点才算扩展名分隔符。
+export function stemOf(name) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
 // 事件订阅是模块级的：store 可能被重建，但底层监听必须只注册一次。
 let unsubscribers = [];
 
@@ -33,6 +40,17 @@ export const useLibraryStore = defineStore("library", {
     formatFilter: "",
     statusFilter: "",
     dirtyOnly: false,
+
+    // listKey 只在"结果集定义变了"时自增（换关键词、换排序、重新导入）。
+    // 表格据此决定是否回到顶部：改名后重新拉列表不该把用户弹回第一页。
+    listKey: 0,
+
+    // 行内重命名的草稿。放在 store 而不是组件里：
+    // 虚拟滚动会销毁并在滚动回来时重建行，组件内的输入值会丢。
+    renameEditing: false,
+    renameDrafts: {},
+    renameErrors: {},
+    renameFocusId: "",
 
     selected: [],
     activeId: "",
@@ -171,17 +189,20 @@ export const useLibraryStore = defineStore("library", {
     async setKeyword(value) {
       if (this.keyword === value) return;
       this.keyword = value;
+      this.listKey += 1;
       await this.reload();
     },
 
     async setFormatFilter(value) {
       if (this.formatFilter === value) return;
       this.formatFilter = value;
+      this.listKey += 1;
       await this.reload();
     },
 
     async toggleDirtyOnly() {
       this.dirtyOnly = !this.dirtyOnly;
+      this.listKey += 1;
       await this.reload();
     },
 
@@ -197,6 +218,7 @@ export const useLibraryStore = defineStore("library", {
       if (["duration", "bitrate", "sampleRate"].includes(field)) {
         this.probing = true;
       }
+      this.listKey += 1;
       await this.reload();
     },
 
@@ -234,6 +256,7 @@ export const useLibraryStore = defineStore("library", {
             failed: report?.failed ?? 0,
           },
         };
+        this.listKey += 1;
         await this.reload();
       } catch (err) {
         this.error = describeError(err);
@@ -348,16 +371,72 @@ export const useLibraryStore = defineStore("library", {
       await this.openDetail(this.activeId);
     },
 
+    // reloadTracks 丢弃内存里的暂存值，下次访问时重新读盘。
+    // 这就是右键"读取标签"的语义：会连带丢掉未保存的修改，调用方必须先确认。
+    async reloadTracks(ids) {
+      if (!ids || ids.length === 0) return;
+      try {
+        await LibraryService.ReloadTracks([...ids]);
+        await this.reload();
+        // 只刷新"当前正在编辑的那一条"，不替用户切换选中项。
+        if (this.activeId && ids.includes(this.activeId)) await this.openDetail(this.activeId);
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
     async removeSelected() {
       if (this.selected.length === 0) return;
+      await this.removeIds([...this.selected]);
+    },
+
+    // removeIds 只把条目移出列表，磁盘文件原样保留（右键"删除项"用的就是它）。
+    async removeIds(ids) {
+      if (!ids || ids.length === 0) return;
       try {
-        await LibraryService.RemoveTracks([...this.selected]);
-        if (this.selected.includes(this.activeId)) {
+        await LibraryService.RemoveTracks([...ids]);
+        if (ids.includes(this.activeId)) {
           this.activeId = "";
           this.detail = null;
         }
-        this.selected = [];
+        this.selected = this.selected.filter((id) => !ids.includes(id));
+        this.listKey += 1;
         await this.reload();
+      } catch (err) {
+        this.error = describeError(err);
+      }
+    },
+
+    // deleteFiles 会真正动磁盘：默认走回收站，只有用户明确同意才永久删除。
+    // 返回的报告里 trashUnavailable 为真时，界面应追问是否改为永久删除。
+    async deleteFiles(ids, permanent = false) {
+      if (!ids || ids.length === 0) return null;
+      this.error = "";
+      try {
+        const report = await LibraryService.DeleteFiles([...ids], permanent);
+        if (report?.trashed || report?.deleted) {
+          this.selected = this.selected.filter((id) => !ids.includes(id));
+          if (ids.includes(this.activeId)) {
+            this.activeId = "";
+            this.detail = null;
+          }
+          this.listKey += 1;
+          await this.reload();
+        }
+        if (report?.failed) {
+          this.error = `${report.failed} 个文件未能删除：${report.errors?.[0]?.reason ?? ""}`;
+        }
+        return report;
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
+    },
+
+    async revealFile(path) {
+      if (!path) return;
+      try {
+        await SystemService.RevealInFolder(path);
       } catch (err) {
         this.error = describeError(err);
       }
@@ -380,6 +459,36 @@ export const useLibraryStore = defineStore("library", {
 
     dismissNotice() {
       this.notice = null;
+    },
+
+    // saveOne 供右键"保存标签"使用：只写这一条，并且在没有改动时
+    // 明确告诉用户"没东西可存"，而不是弹一句"成功 0 条"。
+    async saveOne(id) {
+      const item = this.items.find((t) => t.id === id);
+      if (item && !item.dirty) {
+        this.notice = { key: "lib.nothingToSave", params: {} };
+        return null;
+      }
+      return this.saveIds([id]);
+    },
+
+    // clearTags 清空文本与编号字段后立即写盘：右键菜单是"对文件动手"的语义，
+    // 暂存等用户再点保存会让人以为没生效。封面与歌词由后端保留。
+    async clearTags(ids) {
+      if (!ids || ids.length === 0) return null;
+      this.error = "";
+      try {
+        const res = await TagService.ClearTags([...ids]);
+        (res?.items ?? []).forEach((track) => this.mergeRow(track));
+        this.stats.dirtyCount = res?.dirtyCount ?? this.stats.dirtyCount;
+        if (res?.skipped?.length) {
+          this.error = `${res.skipped.length} 条未能清除：${res.skipped[0].reason}`;
+        }
+        return await this.saveIds([...ids]);
+      } catch (err) {
+        this.error = describeError(err);
+        return null;
+      }
     },
 
     dismissError() {
@@ -500,6 +609,101 @@ export const useLibraryStore = defineStore("library", {
         return res;
       } catch (err) {
         this.error = describeError(err);
+        return null;
+      }
+    },
+
+    // ---------- 行内重命名 ----------
+
+    // beginRename 为每条曲目准备一份"当前主干名"草稿。
+    // 多选时一次开多个编辑器，但每条各点各的 ✓，互不牵连。
+    beginRename(ids, focusId = "") {
+      const list = (ids ?? []).filter(Boolean);
+      const drafts = {};
+      for (const id of list) {
+        const item = this.items.find((t) => t.id === id);
+        if (!item) continue;
+        drafts[id] = stemOf(item.fileName || item.path || "");
+      }
+      if (Object.keys(drafts).length === 0) return false;
+      this.renameEditing = true;
+      this.renameDrafts = drafts;
+      this.renameErrors = {};
+      this.renameFocusId = focusId || list[list.length - 1] || "";
+      return true;
+    },
+
+    setRenameDraft(id, value) {
+      if (!(id in this.renameDrafts)) return;
+      this.renameDrafts = { ...this.renameDrafts, [id]: value };
+      if (this.renameErrors[id]) {
+        const next = { ...this.renameErrors };
+        delete next[id];
+        this.renameErrors = next;
+      }
+    },
+
+    cancelRename(id = "") {
+      if (!id) {
+        this.renameEditing = false;
+        this.renameDrafts = {};
+        this.renameErrors = {};
+        this.renameFocusId = "";
+        return;
+      }
+      const drafts = { ...this.renameDrafts };
+      const errors = { ...this.renameErrors };
+      delete drafts[id];
+      delete errors[id];
+      this.renameDrafts = drafts;
+      this.renameErrors = errors;
+      if (Object.keys(drafts).length === 0) this.cancelRename();
+    },
+
+    // commitRename 把这一条的新名字立即写进文件名（走回收站以外的直接改名）。
+    // 失败时保留编辑器并显示原因：静默关闭会让人以为改成功了。
+    async commitRename(id) {
+      const draft = this.renameDrafts[id];
+      if (draft === undefined) return null;
+      const item = this.items.find((t) => t.id === id);
+      const value = String(draft).trim();
+
+      if (value === "") {
+        this.renameErrors = { ...this.renameErrors, [id]: "renameInline.empty" };
+        return null;
+      }
+      if (item && value === stemOf(item.fileName || item.path || "")) {
+        // 没改动就直接收起编辑器，不必打一次没有意义的调用。
+        this.cancelRename(id);
+        return null;
+      }
+
+      this.error = "";
+      try {
+        const report = await RenameService.RenameDirect({
+          ids: [id],
+          mode: "direct",
+          names: { [id]: value },
+          followFiles: true,
+        });
+        const failed =
+          report?.skipped?.find((item) => item.id === id) ||
+          report?.errors?.find((item) => item.id === id);
+        if (failed) {
+          this.renameErrors = { ...this.renameErrors, [id]: failed.reason };
+          return null;
+        }
+        (report?.items ?? []).forEach((track) => this.mergeRow(track));
+        this.cancelRename(id);
+        this.notice = { key: "renameInline.done", params: { n: report?.renamed ?? 1 } };
+        // 按文件名排序时，改名会改变行序；重新取一次让列表回到正确顺序。
+        // 这里不动 listKey，所以表格不会把滚动位置重置到顶部。
+        await this.reload();
+        if (this.activeId === id) await this.openDetail(id);
+        await this.refreshStats();
+        return report;
+      } catch (err) {
+        this.renameErrors = { ...this.renameErrors, [id]: describeError(err) };
         return null;
       }
     },

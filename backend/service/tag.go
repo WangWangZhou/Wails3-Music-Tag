@@ -81,6 +81,23 @@ func (s *TagService) ClearFields(ids []string, fields []string) (*model.BatchRes
 	return s.SetFields(ids, patch)
 }
 
+// clearableFields 是"清除标签"覆盖的字段全集。
+// 封面与歌词刻意不在其中：它们在写入层是独立的两项，传 nil 就不会被碰，
+// 用户清标签时不该顺手丢掉封面和图吧。
+var clearableFields = []string{
+	"title", "artist", "album", "albumArtist", "composer", "lyricist",
+	"genre", "comment", "year", "trackNumber", "trackTotal",
+	"discNumber", "discTotal",
+}
+
+// ClearTags 清空全部文本与编号字段，保留封面与歌词。
+//
+// 字段清单放在后端而不是让前端传：前端漏一个字段，界面上完全看不出来，
+// 用户只会发现"怎么清都还留着流派"。
+func (s *TagService) ClearTags(ids []string) (*model.BatchResult, error) {
+	return s.ClearFields(ids, clearableFields)
+}
+
 // PreviewSave 在真正写盘前告诉用户会发生什么。
 // 前端应当先展示这份结果，再让用户确认。
 func (s *TagService) PreviewSave(ids []string) (*model.PreviewSave, error) {
@@ -167,6 +184,8 @@ func emptyPatch(fields []string) (model.FieldPatch, error) {
 			p.AlbumArtist = &empty
 		case "composer":
 			p.Composer = &empty
+		case "lyricist":
+			p.Lyricist = &empty
 		case "genre":
 			p.Genre = &empty
 		case "comment":

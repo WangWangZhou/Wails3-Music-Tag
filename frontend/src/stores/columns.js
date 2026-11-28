@@ -32,39 +32,59 @@ export const useColumnsStore = defineStore("columns", {
       return Number.isFinite(w) && w >= 40 && w <= 800 ? w : DEFAULT_WIDTHS[key] || 120;
     },
     // 返回一份布局描述：表头与行必须共用同一份，否则虚拟滚动时列会错位。
+    //
+    // minWidths 由表格按表头文字实测后传入。它是"表头能单行显示"的下界：
+    // 铺满窗口时允许按比例收缩，但不会缩到把"标签格式"折成两行；
+    // 当所有列都到了下界仍放不下，就不再加宽容器，让横向滚动条出现。
     grid() {
-      return (containerWidth = 0) => {
-        const base = this.shown.map((key) => this.width(key));
-        const baseSum = base.reduce((sum, w) => sum + w, 0);
+      return (containerWidth = 0, minWidths = {}) => {
+        const keys = this.shown;
+        const base = keys.map((key) => this.width(key));
+        // 下界取两者较大值：表头文字必须放得下，同时保留六成基准宽度，
+        // 否则列一多就会全部塌到表头宽度，单元格只剩省略号。
+        const mins = keys.map((key, i) =>
+          Math.max(40, Math.round(minWidths[key] || 0), Math.round(base[i] * 0.6))
+        );
+        // 用户拖出来的宽度也不能低于该列的表头宽度，否则同样会折行。
+        const grown = base.map((w, i) => Math.max(w, mins[i]));
+        const baseSum = grown.reduce((sum, w) => sum + w, 0);
+        const toTemplate = (list) => `${CHECK_WIDTH}px ${list.map((w) => `${w}px`).join(" ")}`.trim();
+
         if (this.widthMode === "fixed" || !containerWidth || baseSum === 0) {
-          const parts = base.map((w) => `${w}px`);
-          return {
-            template: `${CHECK_WIDTH}px ${parts.join(" ")}`.trim(),
-            total: CHECK_WIDTH + baseSum,
-          };
+          return { template: toTemplate(grown), total: CHECK_WIDTH + baseSum };
         }
 
         // auto 模式按当前列宽的比例拉伸到容器宽度；
         // 存下来的仍是基准像素宽度，切回 fixed 时能回到用户设定的尺寸。
         const available = Math.max(CHECK_WIDTH, Math.round(containerWidth) - CHECK_WIDTH);
         const scale = available / baseSum;
-        const scaled = base.map((w) => Math.max(40, Math.round(w * scale)));
-        let total = CHECK_WIDTH + scaled.reduce((sum, w) => sum + w, 0);
-        const target = CHECK_WIDTH + available;
-        if (scaled.length > 0 && total !== target) {
-          const last = scaled.length - 1;
-          scaled[last] = Math.max(40, scaled[last] + (target - total));
-          total = CHECK_WIDTH + scaled.reduce((sum, w) => sum + w, 0);
+        const scaled = grown.map((w, i) => Math.max(mins[i], Math.round(w * scale)));
+        let total = scaled.reduce((sum, w) => sum + w, 0);
+
+        if (total < available) {
+          // 取整误差全部补给最后一列，避免右侧留下一条 1px 空白。
+          scaled[scaled.length - 1] += available - total;
+          total = available;
+        } else if (total > available) {
+          // 从"离最小宽度最远"的列开始收紧，先消化取整误差；
+          // 所有列都到最小宽度后仍溢出，就保留溢出——这正是横向滚动条出现的条件。
+          let overflow = total - available;
+          const order = scaled
+            .map((_, i) => i)
+            .sort((a, b) => scaled[b] - mins[b] - (scaled[a] - mins[a]));
+          for (const i of order) {
+            if (overflow <= 0) break;
+            const slack = scaled[i] - mins[i];
+            if (slack <= 0) continue;
+            const cut = Math.min(slack, overflow);
+            scaled[i] -= cut;
+            overflow -= cut;
+          }
+          total = scaled.reduce((sum, w) => sum + w, 0);
         }
-        const parts = scaled.map((w) => `${w}px`);
-        return { template: `${CHECK_WIDTH}px ${parts.join(" ")}`.trim(), total };
+
+        return { template: toTemplate(scaled), total: CHECK_WIDTH + total };
       };
-    },
-    gridTemplate() {
-      return (containerWidth = 0) => this.grid(containerWidth).template;
-    },
-    gridWidth() {
-      return (containerWidth = 0) => this.grid(containerWidth).total;
     },
   },
 
@@ -88,8 +108,10 @@ export const useColumnsStore = defineStore("columns", {
     },
 
     // 拖拽过程中只改内存：每帧写 settings.jsonc 会让界面掉帧。
-    setWidthLocal(key, width) {
-      const clamped = Math.max(40, Math.min(800, Math.round(width)));
+    // min 是该列表头文字需要的宽度，低于它表头就会折行。
+    setWidthLocal(key, width, min = 40) {
+      const floor = Math.max(40, Math.round(min || 0));
+      const clamped = Math.max(floor, Math.min(800, Math.round(width)));
       this.widths[key] = clamped;
     },
 

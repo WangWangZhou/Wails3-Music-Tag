@@ -17,7 +17,7 @@ export const COLUMNS = [
   { key: "trackNumber", label: "lib.colTrackNumber", width: 84, align: "right" },
   { key: "genre", label: "lib.genre", width: 120, align: "left" },
   { key: "composer", label: "lib.composer", width: 140, align: "left" },
-  { key: "lyricist", label: "lib.lyricist", width: 140, align: "left" },
+  { key: "lyricist", label: "lib.colLyricist", width: 140, align: "left" },
   { key: "comment", label: "lib.comment", width: 200, align: "left" },
   { key: "cover", label: "lib.colCover", width: 72, align: "center" },
   { key: "lyrics", label: "lib.colLyrics", width: 72, align: "center" },

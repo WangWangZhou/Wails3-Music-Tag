@@ -24,6 +24,9 @@ func (s *Store) PreviewRename(req model.RenameRequest) ([]model.RenamePreview, e
 	if req.Mode == model.RenameByRegex {
 		return nil, model.NewError(model.CodeInvalidInput, "", "重命名只支持模板模式，正则模式用于反向解析")
 	}
+	if req.Mode == model.RenameDirect {
+		return s.previewDirect(req), nil
+	}
 	template := req.Template
 	if strings.TrimSpace(template) == "" {
 		template = rename.DefaultTemplate
@@ -117,6 +120,107 @@ func (s *Store) PreviewRename(req model.RenameRequest) ([]model.RenamePreview, e
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// previewDirect 按用户直接给出的名字生成改名计划。
+//
+// 这条路径刻意不读标签：行内重命名只关心"现在叫什么、要改成什么"，
+// 为了改名去解析一遍 ID3 是纯浪费，标签读不出来也不该阻止改名。
+// 与模板模式相反，撞名不自动加序号，而是报冲突让用户自己改。
+func (s *Store) previewDirect(req model.RenameRequest) []model.RenamePreview {
+	out := make([]model.RenamePreview, 0, len(req.IDs))
+	// planned 记下本次计划里已经占用的目标路径：多行在界面上改成同名时，
+	// 后一条必须报冲突，而不是两条先后写到同一个文件名上。
+	planned := make(map[string]bool, len(req.IDs))
+
+	for _, id := range req.IDs {
+		it := s.item(id)
+		if it == nil {
+			out = append(out, model.RenamePreview{ID: id, Skipped: "曲目已不在列表中"})
+			continue
+		}
+		s.mu.RLock()
+		oldPath, oldName := it.path, it.name
+		s.mu.RUnlock()
+
+		raw, ok := req.Names[id]
+		if !ok {
+			out = append(out, model.RenamePreview{ID: id, OldName: oldName, OldPath: oldPath, Skipped: "没有提供新文件名"})
+			continue
+		}
+
+		_, ext := rename.StemAndExt(oldName)
+		stem := strings.TrimSpace(raw)
+		// 用户可能连扩展名一起打了进来：与原扩展名一致就剥掉，
+		// 不一致则拒绝——改扩展名等于换容器，不属于改名。
+		if inputStem, inputExt := rename.StemAndExt(stem); inputExt != "" {
+			if !strings.EqualFold(inputExt, ext) {
+				out = append(out, model.RenamePreview{
+					ID: id, OldName: oldName, OldPath: oldPath,
+					Skipped: "不能修改扩展名",
+				})
+				continue
+			}
+			stem = inputStem
+		}
+		if strings.TrimSpace(stem) == "" {
+			// 不能走 Sanitize：它会把空串兜底成"未命名"，
+			// 而空输入显然不是用户想要的结果。
+			out = append(out, model.RenamePreview{
+				ID: id, OldName: oldName, OldPath: oldPath,
+				Skipped: "文件名不能为空",
+			})
+			continue
+		}
+		stem = rename.Truncate(rename.Sanitize(stem), 195)
+
+		if stem+ext == oldName {
+			out = append(out, model.RenamePreview{
+				ID: id, OldName: oldName, NewName: oldName,
+				OldPath: oldPath, NewPath: oldPath, Unchanged: true,
+			})
+			continue
+		}
+
+		dir := filepath.Dir(oldPath)
+		newName := stem + ext
+		newPath := filepath.Join(dir, newName)
+		key := pathKey(newPath)
+		oldKey := pathKey(oldPath)
+
+		// 仅大小写不同的改名合法：目标"就是自己"不算冲突。
+		if key != oldKey {
+			if planned[key] {
+				out = append(out, model.RenamePreview{
+					ID: id, OldName: oldName, NewName: newName, OldPath: oldPath, NewPath: newPath,
+					Skipped: "同一次改名里有重名的目标文件",
+				})
+				continue
+			}
+			if _, err := os.Stat(newPath); err == nil {
+				out = append(out, model.RenamePreview{
+					ID: id, OldName: oldName, NewName: newName, OldPath: oldPath, NewPath: newPath,
+					Skipped: "同名文件已存在",
+				})
+				continue
+			}
+			planned[key] = true
+		}
+
+		p := model.RenamePreview{
+			ID: id, OldName: oldName, NewName: newName,
+			OldPath: oldPath, NewPath: newPath, Changed: true,
+		}
+		if req.FollowFiles {
+			for _, f := range rename.FollowTargets(oldPath, newPath) {
+				p.Follow = append(p.Follow, model.FollowFile{
+					OldPath: f.OldPath, NewPath: f.NewPath, Exists: true,
+				})
+			}
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // ApplyRename 执行改名。单条失败不中断，全部结束后给出汇总。

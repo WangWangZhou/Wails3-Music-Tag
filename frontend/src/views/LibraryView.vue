@@ -4,10 +4,13 @@ import { useI18n } from "vue-i18n";
 
 import BatchEditDialog from "@/components/BatchEditDialog.vue";
 import ColumnPicker from "@/components/ColumnPicker.vue";
+import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import ContextMenu from "@/components/ContextMenu.vue";
 import ConvertDialog from "@/components/ConvertDialog.vue";
 import IconButton from "@/components/IconButton.vue";
 import MatchDialog from "@/components/MatchDialog.vue";
 import RenameDialog from "@/components/RenameDialog.vue";
+import SettingsMenu from "@/components/SettingsMenu.vue";
 import TrackTable from "@/components/TrackTable.vue";
 import TagEditor from "@/components/TagEditor.vue";
 import { useColumnsStore } from "@/stores/columns";
@@ -29,8 +32,81 @@ const renameOpen = ref(false);
 const matchOpen = ref(false);
 const quickMediaKind = ref("");
 const convertOpen = ref(false);
+// convertIds 由右键菜单显式指定目标：空数组时回落到"选区或当前行"。
+const convertIds = ref([]);
 const columnsOpen = ref(false);
 const batchMatching = ref(false);
+
+// ---------- 右键菜单 ----------
+const menu = ref({ open: false, x: 0, y: 0, id: "" });
+// 右键作用的对象：点在多选内的行上就作用于整个选区，
+// 点在选区外的行上则先把选区切成这一行（与文件管理器的习惯一致）。
+const menuTargets = computed(() => {
+  const id = menu.value.id;
+  if (!id) return [];
+  return store.selected.includes(id) ? [...store.selected] : [id];
+});
+
+const menuItems = computed(() => {
+  const row = store.items.find((item) => item.id === menu.value.id);
+  return [
+    { key: "save", label: t("ctx.save"), disabled: !row?.dirty },
+    { key: "clearTags", label: t("ctx.clearTags") },
+    { key: "reload", label: t("ctx.reload") },
+    { key: "convert", label: t("ctx.convert") },
+    { key: "history", label: t("ctx.history") },
+    { divider: true },
+    { key: "rename", label: t("ctx.rename") },
+    { key: "remove", label: t("ctx.remove") },
+    { key: "deleteFile", label: t("ctx.deleteFile"), danger: true },
+    { key: "reveal", label: t("ctx.reveal") },
+  ];
+});
+
+// ---------- 确认框 ----------
+// kind: clear（清除标签）/ reload（重读标签）/ delete（移入回收站）/ permanent（永久删除）
+const pending = ref(null);
+const confirmBusy = ref(false);
+
+const confirmConfig = computed(() => {
+  const p = pending.value;
+  const n = p?.ids?.length ?? 0;
+  if (!p) return { title: "", body: "", detail: "", confirm: "", danger: false };
+  if (p.kind === "clear") {
+    return {
+      title: t("confirm.clearTagsTitle"),
+      body: t("confirm.clearTagsBody", { n }),
+      detail: "",
+      confirm: t("confirm.clearTagsOk"),
+      danger: false,
+    };
+  }
+  if (p.kind === "reload") {
+    return {
+      title: t("confirm.reloadTitle"),
+      body: t("confirm.reloadBody", { n }),
+      detail: "",
+      confirm: t("confirm.reloadOk"),
+      danger: false,
+    };
+  }
+  if (p.kind === "permanent") {
+    return {
+      title: t("confirm.permanentTitle"),
+      body: t("confirm.permanentBody", { n }),
+      detail: p.detail || "",
+      confirm: t("confirm.permanentOk"),
+      danger: true,
+    };
+  }
+  return {
+    title: t("confirm.deleteFileTitle"),
+    body: t("confirm.deleteFileBody", { n }),
+    detail: p.detail || "",
+    confirm: t("confirm.deleteFileOk"),
+    danger: true,
+  };
+});
 
 // 标签页里的"网络封面/歌词"快捷入口：打开同一个匹配对话框，
 // 但直接切到媒体检索，用户不必先搜一遍候选。
@@ -126,6 +202,106 @@ async function startBatchMatch() {
     batchMatching.value = false;
   }
 }
+
+// ---------- 行内重命名 ----------
+// 文件名列被隐藏时行内编辑器无处落脚，先把它显示出来，
+// 否则用户点了"重命名"什么都没发生。
+function ensureFileNameColumn() {
+  if (!columns.shown.includes("fileName")) columns.toggleVisible("fileName", true);
+}
+
+function startInlineRename() {
+  const ids = [...store.selected];
+  if (ids.length === 0) return;
+  ensureFileNameColumn();
+  store.beginRename(ids, ids[ids.length - 1]);
+}
+
+function startRowRename(id) {
+  ensureFileNameColumn();
+  store.beginRename([id], id);
+}
+
+// ---------- 右键菜单 ----------
+async function openRowMenu({ id, x, y }) {
+  // 右键作用在选区外的一行上时，先把选区切成它：否则菜单里的
+  // "删除文件"会作用到用户根本没在看的那些行上。
+  if (!store.selected.includes(id)) store.selected = [id];
+  if (store.activeId !== id) await store.activate(id);
+  menu.value = { open: true, x, y, id };
+}
+
+async function runMenuAction(key) {
+  const ids = menuTargets.value;
+  const id = menu.value.id;
+  const row = store.items.find((item) => item.id === id);
+
+  switch (key) {
+    case "save":
+      await store.saveOne(id);
+      break;
+    case "clearTags":
+      pending.value = { kind: "clear", ids, detail: "" };
+      break;
+    case "reload": {
+      const dirty = ids.some((tid) => store.items.find((item) => item.id === tid)?.dirty);
+      if (dirty) pending.value = { kind: "reload", ids, detail: "" };
+      else await store.reloadTracks(ids);
+      break;
+    }
+    case "convert":
+      convertIds.value = ids;
+      convertOpen.value = true;
+      break;
+    case "history":
+      await router.push("/history");
+      break;
+    case "rename":
+      startRowRename(id);
+      break;
+    case "remove":
+      await store.removeIds(ids);
+      break;
+    case "deleteFile":
+      pending.value = { kind: "delete", ids, detail: row?.path || "" };
+      break;
+    case "reveal":
+      await store.revealFile(row?.path);
+      break;
+  }
+}
+
+async function confirmAction() {
+  const p = pending.value;
+  if (!p || confirmBusy.value) return;
+  confirmBusy.value = true;
+  try {
+    if (p.kind === "clear") {
+      await store.clearTags(p.ids);
+      pending.value = null;
+    } else if (p.kind === "reload") {
+      await store.reloadTracks(p.ids);
+      pending.value = null;
+    } else if (p.kind === "delete") {
+      const report = await store.deleteFiles(p.ids, false);
+      if (report?.trashUnavailable) {
+        // 回收站不可用时不擅自永久删除，追问一次；用户取消则什么都不发生。
+        pending.value = {
+          kind: "permanent",
+          ids: p.ids,
+          detail: report.errors?.[0]?.reason || "",
+        };
+      } else {
+        pending.value = null;
+      }
+    } else if (p.kind === "permanent") {
+      await store.deleteFiles(p.ids, true);
+      pending.value = null;
+    }
+  } finally {
+    confirmBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -137,7 +313,8 @@ async function startBatchMatch() {
           <IconButton name="addFiles" :title="t('lib.addFiles')" :disabled="store.importing" @click="store.importFiles()" />
           <IconButton name="remove" :title="t('lib.remove')" :disabled="store.selected.length === 0" @click="store.removeSelected()" />
           <IconButton name="batch" :title="t('batch.open')" :disabled="store.selected.length === 0" @click="batchOpen = true" />
-          <IconButton name="rename" :title="t('rename.open')" :disabled="store.selected.length === 0" @click="renameOpen = true" />
+          <IconButton name="batchRename" :title="t('rename.open')" :disabled="store.selected.length === 0" @click="renameOpen = true" />
+          <IconButton name="rename" :title="t('lib.rename')" :disabled="store.selected.length === 0" @click="startInlineRename" />
           <IconButton name="convert" :title="t('convert.open')" :disabled="!store.activeId && store.selected.length === 0" @click="convertOpen = true" />
           <IconButton name="match" :title="t('match.open')" :disabled="!store.activeId" @click="openMatch" />
           <IconButton
@@ -179,6 +356,7 @@ async function startBatchMatch() {
           >
             {{ t("lib.dirtyOnly") }}
           </button>
+          <SettingsMenu />
         </div>
       </div>
 
@@ -235,11 +413,20 @@ async function startBatchMatch() {
         :desc="store.desc"
         :loading="store.loading"
         :loading-more="store.loadingMore"
+        :list-key="store.listKey"
+        :rename-editing="store.renameEditing"
+        :rename-drafts="store.renameDrafts"
+        :rename-errors="store.renameErrors"
+        :rename-focus-id="store.renameFocusId"
         @activate="store.activate"
         @toggle-select="store.toggleSelect"
         @select-all="store.selectAllVisible"
         @sort="store.setSort"
         @load-more="store.loadMore"
+        @rename-input="store.setRenameDraft"
+        @rename-commit="store.commitRename"
+        @rename-cancel="store.cancelRename"
+        @row-menu="openRowMenu"
       />
     </div>
 
@@ -276,8 +463,41 @@ async function startBatchMatch() {
     />
     <ConvertDialog
       :open="convertOpen"
-      :ids="store.selected.length > 0 ? store.selected : store.activeId ? [store.activeId] : []"
-      @close="convertOpen = false"
+      :ids="
+        convertIds.length
+          ? convertIds
+          : store.selected.length > 0
+            ? store.selected
+            : store.activeId
+              ? [store.activeId]
+              : []
+      "
+      @close="
+        convertOpen = false;
+        convertIds = [];
+      "
+    />
+
+    <ContextMenu
+      :open="menu.open"
+      :x="menu.x"
+      :y="menu.y"
+      :items="menuItems"
+      @select="runMenuAction"
+      @close="menu.open = false"
+    />
+
+    <ConfirmDialog
+      :open="Boolean(pending)"
+      :title="confirmConfig.title"
+      :body="confirmConfig.body"
+      :detail="confirmConfig.detail"
+      :confirm-text="confirmConfig.confirm"
+      :cancel-text="t('lib.cancel')"
+      :danger="confirmConfig.danger"
+      :busy="confirmBusy"
+      @confirm="confirmAction"
+      @cancel="pending = null"
     />
   </div>
 </template>
@@ -316,6 +536,12 @@ async function startBatchMatch() {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 窗口变窄时工具栏会折成两行，space-between 对只有一个子项的第二行失效，
+   齿轮就会掉到左边。auto 外边距让右侧控件组无论在第几行都贴着右边。 */
+.toolbar-right {
+  margin-left: auto;
 }
 
 .search {

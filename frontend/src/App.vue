@@ -1,31 +1,25 @@
 <script setup>
 import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { Events } from "@wailsio/runtime";
 import { AppReady } from "@events";
 
-import { SUPPORTED_LOCALES, setLocale } from "@/locales";
 import { useAppStore } from "@/stores/app";
 import { useColumnsStore } from "@/stores/columns";
 import { useLibraryStore } from "@/stores/library";
-import { useMatchStore } from "@/stores/match";
 import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
 
 const { t, locale } = useI18n();
 const route = useRoute();
-const router = useRouter();
 const appStore = useAppStore();
 const columns = useColumnsStore();
 const library = useLibraryStore();
 const settings = useSettingsStore();
-const match = useMatchStore();
 const toast = useToastStore();
 
 const info = computed(() => appStore.info);
-// 主题以后端设置为准；首帧设置还没到，先用 document 上的初值避免闪烁。
-const theme = computed(() => settings.resolvedTheme || document.documentElement.dataset.theme || "light");
 
 const task = computed(() => library.task);
 const progress = computed(() => {
@@ -35,20 +29,6 @@ const progress = computed(() => {
 });
 
 let unsubscribeReady = null;
-
-async function changeLocale(code) {
-  // 设置还没加载完时先只切界面，用户能看到即时反馈；
-  // 落盘由设置页或下次交互补上。
-  setLocale(code);
-  locale.value = code;
-  await settings.setLocale(code);
-}
-
-async function toggleTheme() {
-  const next = theme.value === "dark" ? "light" : "dark";
-  document.documentElement.dataset.theme = next;
-  await settings.setTheme(next);
-}
 
 onMounted(async () => {
   // 缓存里存的是"上次实际使用的主题"，用来避免深色模式下首帧白屏；
@@ -84,57 +64,6 @@ onMounted(async () => {
 
 <template>
   <div class="shell">
-    <header class="topbar">
-      <nav class="nav">
-        <button
-          type="button"
-          class="nav-item"
-          :class="{ active: route.path === '/library' }"
-          @click="router.push('/library')"
-        >
-          {{ t("nav.library") }}
-        </button>
-        <button
-          type="button"
-          class="nav-item"
-          :class="{ active: route.path === '/match' }"
-          @click="router.push('/match')"
-        >
-          {{ t("nav.match") }}
-          <span v-if="match.queueRemaining" class="nav-count">{{ match.queueRemaining }}</span>
-        </button>
-        <button
-          type="button"
-          class="nav-item"
-          :class="{ active: route.path === '/history' }"
-          @click="router.push('/history')"
-        >
-          {{ t("nav.history") }}
-        </button>
-        <button
-          type="button"
-          class="nav-item"
-          :class="{ active: route.path === '/settings' }"
-          @click="router.push('/settings')"
-        >
-          {{ t("nav.settings") }}
-        </button>
-      </nav>
-
-      <div class="topbar-actions">
-        <label class="select-wrap" :title="t('lang.label')">
-          <select :value="locale" class="select" @change="changeLocale($event.target.value)">
-            <option v-for="item in SUPPORTED_LOCALES" :key="item.code" :value="item.code">
-              {{ item.label }}
-            </option>
-          </select>
-        </label>
-        <button class="icon-button" :title="t('theme.toggle')" @click="toggleTheme">
-          {{ theme === "dark" ? t("theme.dark") : t("theme.light") }}
-        </button>
-      </div>
-    </header>
-
     <main class="content">
       <RouterView v-slot="{ Component }">
         <component :is="Component" :key="route.fullPath" />
@@ -195,96 +124,9 @@ onMounted(async () => {
 <style scoped>
 .shell {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: 1fr auto;
   height: 100%;
   min-height: 0;
-}
-
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 18px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
-
-.nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  margin-left: 0;
-}
-
-.nav-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-2);
-  font-family: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.nav-item:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.nav-item.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.nav-count {
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 10px;
-  line-height: 16px;
-  text-align: center;
-}
-
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.select-wrap {
-  display: inline-flex;
-}
-
-.select {
-  appearance: none;
-  padding: 6px 26px 6px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M0 0l5 6 5-6z' fill='%238a929c'/></svg>") no-repeat right 9px center;
-  color: var(--text);
-  font-size: 13px;
-}
-
-.icon-button {
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 13px;
-}
-
-.icon-button:hover {
-  border-color: var(--border-strong);
-  color: var(--text);
 }
 
 .content {

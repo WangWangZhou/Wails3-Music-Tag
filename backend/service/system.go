@@ -1,6 +1,8 @@
 package service
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -116,4 +118,38 @@ func (s *SystemService) OpenDirectoryDialog() (string, error) {
 		return "", model.WrapError(model.CodeInternal, "", "打开文件夹对话框失败", err)
 	}
 	return path, nil
+}
+
+// RevealInFolder 在系统文件管理器里定位并选中该文件。
+//
+// 用户经常要"去文件夹里看看还有什么"，让他复制路径再自己粘贴
+// 是把应用的活推给用户。这里只做定位，不做任何文件操作。
+func (s *SystemService) RevealInFolder(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return model.NewError(model.CodeInvalidInput, "", "路径为空")
+	}
+	if _, err := os.Stat(path); err != nil {
+		return model.WrapError(model.CodeNotFound, path, "文件已不存在，可能被移动或删除", err)
+	}
+
+	switch runtime.GOOS {
+	case "windows":
+		// explorer 的 /select 必须和路径同处一个参数（"/select,C:\a.mp3"），
+		// 分开传会被当成两个参数而只打开"文档"。
+		if err := exec.Command("explorer.exe", "/select,"+path).Start(); err != nil {
+			return model.WrapError(model.CodeInternal, path, "无法打开文件管理器", err)
+		}
+	case "darwin":
+		if err := exec.Command("open", "-R", path).Run(); err != nil {
+			return model.WrapError(model.CodeInternal, path, "无法打开访达", err)
+		}
+	case "android":
+		return model.NewError(model.CodeUnsupported, "", "移动端不支持打开文件目录")
+	default:
+		if err := exec.Command("xdg-open", filepath.Dir(path)).Run(); err != nil {
+			return model.WrapError(model.CodeInternal, path, "无法打开文件管理器", err)
+		}
+	}
+	return nil
 }

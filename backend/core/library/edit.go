@@ -179,12 +179,22 @@ func (s *Store) flushHistory(entries []model.HistoryEntry) {
 // 与"文件里的"不一致。
 func (s *Store) refreshAfterWrite(it *item, path string) {
 	doc, readErr := tag.Read(path)
+	// 歌词不在 Document 里，得单独再读一次。写入是用户主动动作、频率极低，
+	// 多解析一次换取"封面/歌词标记永远说真话"是划算的。
+	hasLyrics := false
+	if readErr == nil {
+		hasLyrics = lyricPresent(path)
+	}
 
 	s.mu.Lock()
 	if readErr == nil {
 		it.tags = doc.Fields
 		it.base = doc.Fields
 		it.tagsRead = true
+		// 封面可能刚被换掉或删掉，标记必须跟着磁盘走：
+		// 只清 pending 而不回填，界面就会一直显示"有封面"。
+		it.hasCover = len(doc.Pictures) > 0
+		it.hasLyrics = hasLyrics
 	}
 	// 暂存内容已经写进文件，无论回读成功与否都必须清掉：
 	// 留着会让界面继续显示"未保存"，而磁盘上其实已经是新值。

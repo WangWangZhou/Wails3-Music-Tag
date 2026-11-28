@@ -63,6 +63,24 @@ func (s *RenameService) ApplyRename(req model.RenameRequest) (*model.RenameRepor
 	return &report, nil
 }
 
+// RenameDirect 按用户输入的名字直接改名，供表格行内编辑使用。
+//
+// 仍然复用 ApplyRename：预览与执行必须是同一份实现，
+// 否则会出现"界面上看到的名字"和"实际写进磁盘的名字"不一致。
+// 连带改名的开关在这里强制打开——行内改名只改一首歌，
+// 留下孤立的同名 .lrc 比多改一个文件更麻烦。
+func (s *RenameService) RenameDirect(req model.RenameRequest) (*model.RenameReport, error) {
+	if len(req.IDs) == 0 {
+		return nil, model.NewError(model.CodeInvalidInput, "", "没有选中任何曲目")
+	}
+	if len(req.Names) == 0 {
+		return nil, model.NewError(model.CodeInvalidInput, "", "没有提供新文件名")
+	}
+	req.Mode = model.RenameDirect
+	req.FollowFiles = true
+	return s.ApplyRename(req)
+}
+
 // PreviewParse 从文件名反解标签，不修改任何数据。
 func (s *RenameService) PreviewParse(req model.RenameRequest) ([]model.ParsePreview, error) {
 	return s.store.PreviewParse(req)
