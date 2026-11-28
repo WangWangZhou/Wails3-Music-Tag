@@ -11,7 +11,7 @@ info:
   description: "跨平台音乐标签编辑器" # The application description
   copyright: "(c) 2026, WangWangZhou" # Copyright text
   comments: "本地优先的音乐标签、封面与歌词整理工具" # Comments
-  version: "0.1.0" # The application version
+  version: "1.0.0" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"

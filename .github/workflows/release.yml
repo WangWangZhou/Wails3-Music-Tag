@@ -1,0 +1,109 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and release
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+
+      - name: Add Go bin to PATH
+        shell: pwsh
+        run: '"$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append'
+
+      # 绑定目录不入库，构建前必须先按当前 Go 服务重新生成。
+      - name: Generate bindings
+        run: wails3 generate bindings -clean=true -i
+
+      - name: Build frontend
+        run: pnpm --dir frontend build
+
+      # 把 tag 版本写进 Windows 版本资源，避免 exe 属性里还是源码里的旧版本。
+      - name: Stamp Windows version resource
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          if (($version -split "\.").Count -eq 3) { $fileVersion = "$version.0" } else { $fileVersion = $version }
+          $path = "build/windows/info.json"
+          $info = Get-Content $path -Raw | ConvertFrom-Json
+          $info.fixed.file_version = $fileVersion
+          $info.info.'0409'.ProductVersion = $fileVersion
+          $info | ConvertTo-Json -Depth 5 | Set-Content $path -Encoding utf8
+
+      - name: Generate Windows resources
+        working-directory: build
+        run: wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso
+
+      - name: Build Windows binary
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          go build -tags production -trimpath -buildvcs=false `
+            -ldflags "-w -s -H windowsgui -X github.com/WangWangZhou/Wails3-Music-Tag/backend/model.Version=$version" `
+            -o bin/melotag.exe .
+          if (-not (Test-Path "bin/melotag.exe")) { throw "构建产物不存在" }
+          Remove-Item wails_windows_amd64.syso -ErrorAction SilentlyContinue
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path bin/melotag.exe `
+            -DestinationPath "dist/Melotag-${{ github.ref_name }}-windows-amd64.zip"
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Melotag ${{ github.ref_name }}
+          files: dist/*.zip
+          generate_release_notes: true
+          body: |
+            ## Melotag ${{ github.ref_name }}
+
+            Windows x64 便携版，解压后直接运行 `melotag.exe`。
+            首次运行需要 WebView2 运行时（Windows 10/11 通常已内置）。
+
+            ### 下载
+
+            - `Melotag-${{ github.ref_name }}-windows-amd64.zip`
+
+            > 本地优先：音频文件不会离开本机，联网只发送检索用的文本信息。
+          draft: false
+          prerelease: false

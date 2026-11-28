@@ -19,7 +19,7 @@ import (
 //
 // MusicBrainz 明确要求 UA 里带应用名与联系方式，匿名 UA 会被直接拒绝；
 // 其余源也普遍把"有标识的客户端"当作正常流量。
-const UserAgent = "Melotag/0.1.0 (+https://github.com/WangWangZhou/Wails3-Music-Tag)"
+const UserAgent = "Melotag/1.0.0 (+https://github.com/WangWangZhou/Wails3-Music-Tag)"
 
 // maxBody 是单个响应体的上限。在线源返回的 JSON 通常在几十 KB，
 // 8MB 足以覆盖极端情况，又能挡住异常源把内存打满。

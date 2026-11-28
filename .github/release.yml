@@ -1,0 +1,19 @@
+# 发布说明的自动分类规则。
+# 由 GitHub 在生成 Release Notes 时使用，配合 release.yml 的
+# generate_release_notes 生效。PR 没有匹配标签时归入"其他变更"。
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: 新功能
+      labels:
+        - feature
+        - enhancement
+    - title: 问题修复
+      labels:
+        - bug
+        - fix
+    - title: 其他变更
+      labels:
+        - "*"

@@ -2,7 +2,7 @@ package model
 
 // 版本号在发布构建中由 -ldflags 覆盖，源码中的值仅用于本地开发。
 var (
-	Version = "0.1.0"
+	Version = "1.0.0"
 )
 
 // AppInfo 描述应用与运行环境的基础信息，供前端首屏与关于页展示。

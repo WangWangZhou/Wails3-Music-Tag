@@ -1,15 +1,15 @@
 {
 	"fixed": {
-		"file_version": "0.1.0"
+		"file_version": "1.0.0.0"
 	},
 	"info": {
 		"0409": {
-			"ProductVersion": "0.1.0",
-			"CompanyName": "My Company",
-			"FileDescription": "A Wails3-Melotag application",
-			"LegalCopyright": "© 2026, My Company",
-			"ProductName": "My Product",
-			"Comments": "This is a comment"
+			"ProductVersion": "1.0.0.0",
+			"CompanyName": "WangWangZhou",
+			"FileDescription": "Melotag 跨平台音乐标签编辑器",
+			"LegalCopyright": "© 2026, WangWangZhou",
+			"ProductName": "Melotag",
+			"Comments": "本地优先的音乐标签、封面与歌词整理工具"
 		}
 	}
 }
