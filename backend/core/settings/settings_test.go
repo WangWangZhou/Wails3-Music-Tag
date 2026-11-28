@@ -346,6 +346,126 @@ func TestOpenMigratesAndPersistsProviderDefaults(t *testing.T) {
 	}
 }
 
+// 匹配策略默认只勾「封面」与「歌词」：批量应用不会顺手盖掉十几个文本字段。
+func TestDefaultMatchFieldsOnlyMedia(t *testing.T) {
+	fields := DefaultMatchFields()
+	if !fields["cover"].Enabled || !fields["lyrics"].Enabled {
+		t.Fatal("封面与歌词应默认启用")
+	}
+	for _, k := range []string{
+		"title", "artist", "album", "albumArtist", "composer", "lyricist",
+		"genre", "year", "trackNumber", "trackTotal", "discNumber", "discTotal", "comment",
+	} {
+		rule, ok := fields[k]
+		if !ok {
+			t.Fatalf("%s 未出现在默认策略里", k)
+		}
+		if rule.Enabled {
+			t.Fatalf("%s 不应默认启用", k)
+		}
+	}
+}
+
+// v3 写出的配置里 15 个字段全是勾选，升到 v4 必须收敛为只留媒体字段，
+// 同时保留用户自己调过的「跳过伴奏」开关，并且落盘后不再重复迁移。
+func TestMigrateMatchFieldsFromV3(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.jsonc")
+	raw := `{
+  "version": 3,
+  "match": {
+    "fields": {
+      "cover": {"enabled": true, "overwrite": true},
+      "lyrics": {"enabled": true, "overwrite": true},
+      "title": {"enabled": true, "overwrite": true},
+      "artist": {"enabled": true, "overwrite": true}
+    },
+    "skipInstrumental": false
+  }
+}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.Get()
+	if !got.Match.Fields["cover"].Enabled || !got.Match.Fields["lyrics"].Enabled {
+		t.Fatalf("迁移后封面与歌词仍应启用: %+v", got.Match.Fields)
+	}
+	if got.Match.Fields["title"].Enabled || got.Match.Fields["artist"].Enabled {
+		t.Fatalf("迁移后文本字段不应再默认勾选: %+v", got.Match.Fields)
+	}
+	// 用户主动关掉的开关不能被迁移翻回默认的 true。
+	if got.Match.SkipInstrumental {
+		t.Fatal("迁移不应覆盖用户的跳过伴奏设置")
+	}
+
+	// 迁移结果要落盘，否则下次启动读到旧的 v3 配置又会重置一次。
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onDisk, err := decode(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onDisk.Version != CurrentVersion {
+		t.Fatalf("磁盘版本号未更新: %d", onDisk.Version)
+	}
+	if onDisk.Match.Fields["title"].Enabled {
+		t.Fatal("磁盘上仍是旧的匹配策略")
+	}
+
+	// 用户在 v4 上重新勾选后，再启动必须保持。
+	if _, err := m.Update(map[string]any{
+		"match": map[string]any{
+			"fields": map[string]any{"title": map[string]any{"enabled": true, "overwrite": true}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m2.Get().Match.Fields["title"].Enabled {
+		t.Fatal("用户重新勾选的字段未被保留")
+	}
+}
+
+// 版本号已是最新、但文件里没有 match 段时也要补写：
+// 内存里有默认值兜底，不落盘用户就看不出当前策略是什么。
+func TestOpenBackfillsMissingMatchSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.jsonc")
+	raw := `{
+  "version": 4,
+  "lyrics": { "defaultEncoding": "utf-8" }
+}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(path, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onDisk, err := decode(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onDisk.Match.Fields == nil {
+		t.Fatal("match 段未补写到配置文件")
+	}
+	if !onDisk.Match.Fields["cover"].Enabled || onDisk.Match.Fields["title"].Enabled {
+		t.Fatalf("补写的匹配策略不是默认值: %+v", onDisk.Match.Fields)
+	}
+}
+
 func TestSearchLimitAndCapabilities(t *testing.T) {
 	m, _ := tempManager(t)
 	if _, err := m.Update(map[string]any{"providers": map[string]any{"searchLimit": 999}}); err == nil {

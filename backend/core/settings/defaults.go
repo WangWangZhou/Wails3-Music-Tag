@@ -13,7 +13,7 @@ import (
 )
 
 // CurrentVersion 用于将来的配置迁移。
-const CurrentVersion = 3
+const CurrentVersion = 4
 
 // 平台默认容量：桌面按 100GB，Android 按 2GB。
 // 手机存储有限，把桌面的默认值搬过去会直接把设备写满。
@@ -134,10 +134,12 @@ func DefaultCapabilities() map[string]map[string]bool {
 	return caps
 }
 
-// DefaultMatchFields 返回匹配策略的默认规则：13 个字段全部启用且允许覆盖。
+// DefaultMatchFields 返回匹配策略的默认规则：只启用「封面」与「歌词」，
+// 其余文本字段默认不勾选。
 //
-// 与旧版"匹配默认全量覆盖"一致：升级后不会突然只写一半字段，
-// 用户关掉哪个才不写哪个。
+// 为什么不默认全开：自动匹配一次就会把十几个文本字段一起盖掉，
+// 而用户点「在线匹配」大多只是想换张封面或补份歌词；文本字段要不要
+// 采纳应当由用户显式勾选。逐字段的「＋ 加入」不受这里限制。
 func DefaultMatchFields() map[string]model.MatchFieldRule {
 	keys := []string{
 		"cover", "lyrics",
@@ -146,7 +148,8 @@ func DefaultMatchFields() map[string]model.MatchFieldRule {
 	}
 	out := make(map[string]model.MatchFieldRule, len(keys))
 	for _, k := range keys {
-		out[k] = model.MatchFieldRule{Enabled: true, Overwrite: true}
+		on := k == "cover" || k == "lyrics"
+		out[k] = model.MatchFieldRule{Enabled: on, Overwrite: on}
 	}
 	return out
 }
@@ -178,11 +181,16 @@ func defaultEnabled() map[string]bool {
 // （JSONC 里只写了 true 的项，false 靠 Normalize 补默认值）。
 // 靠"集合恰好等于旧默认"判断已不可靠，所以旧版本一律重置为新默认，
 // 并在 Open 里把版本和启用集合一起写回磁盘，避免每次启动又重置一次。
+//
+// 只按版本分段，不无条件重置：v3 用户可能已经调过启用集合，
+// 升到 v4 时不该被连带改回去。
 func migrate(s *model.Settings) {
 	if s.Version >= CurrentVersion {
 		return
 	}
-	s.Providers.Enabled = defaultEnabled()
+	if s.Version < 3 {
+		s.Providers.Enabled = defaultEnabled()
+	}
 	s.Version = CurrentVersion
 }
 
@@ -192,6 +200,7 @@ func migrate(s *model.Settings) {
 // 手改出错时不能因为一个 0 值的超时时间就让所有请求立刻失败。
 func Normalize(s model.Settings) model.Settings {
 	d := Defaults()
+	oldVersion := s.Version
 	migrate(&s)
 
 	if s.Version <= 0 {
@@ -254,9 +263,16 @@ func Normalize(s model.Settings) model.Settings {
 
 	// 旧配置没有 match 段：整段取默认值（包括"跳过伴奏歌词"这一项）。
 	// 已有段只补新增字段，用户关掉过的字段不能被下次启动又打开。
+	//
+	// v3 及更早写出的配置例外：那会儿 15 个字段默认全是勾选状态，
+	// 而 v4 把默认收敛成「封面 + 歌词」。只换 Fields 而保留
+	// skipInstrumental，避免把用户自己关掉的开关翻回默认值。
 	if s.Match.Fields == nil {
 		s.Match = d.Match
 	} else {
+		if oldVersion < 4 {
+			s.Match.Fields = d.Match.Fields
+		}
 		for k, v := range d.Match.Fields {
 			if _, has := s.Match.Fields[k]; !has {
 				s.Match.Fields[k] = v

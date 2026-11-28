@@ -56,14 +56,24 @@ func Open(path string, logger *slog.Logger) (*Manager, error) {
 	}
 
 	needMigration := s.Version < CurrentVersion
+	// 文件里没有 match 段时也要写一次：内存里已经用默认值兜底，
+	// 但不落盘的话用户手改配置时看不到这一块，也只能靠默认值猜当前策略。
+	// 版本号已是最新但缺这一段的配置正好落在这种情况上。
+	needMatchPatch := s.Match.Fields == nil
 	m.cur = Normalize(s)
-	if needMigration {
+	if needMigration || needMatchPatch {
 		// 迁移结果必须落盘：只改内存里的版本号，下次启动还会再迁移一次，
 		// 用户这次启动后勾选的源会被无声地重置掉。
+		// 匹配策略同理：v4 把默认勾选收敛为「封面 + 歌词」，磁盘上不覆盖
+		// 的话，下次启动读到旧的全勾选配置就白改了。
 		out, err := patchFile(raw, map[string]any{
 			"version": CurrentVersion,
 			"providers": map[string]any{
 				"enabled": m.cur.Providers.Enabled,
+			},
+			"match": map[string]any{
+				"fields":           m.cur.Match.Fields,
+				"skipInstrumental": m.cur.Match.SkipInstrumental,
 			},
 		})
 		if err != nil {

@@ -63,6 +63,32 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
     "lastfmApiKey": ""
   },
 
+  // 在线匹配策略：fields 决定「应用到内存」与自动匹配会写哪些字段。
+  // enabled 表示是否采纳该字段，overwrite 表示是否覆盖已有的非空值。
+  // 默认只开封面与歌词；文本字段要不要采纳，请在匹配策略面板里显式勾选。
+  // 逐个字段的「＋ 加入」不受这里限制。
+  "match": {
+    "fields": {
+      "cover":        { "enabled": true,  "overwrite": true },
+      "lyrics":       { "enabled": true,  "overwrite": true },
+      "title":        { "enabled": false, "overwrite": false },
+      "artist":       { "enabled": false, "overwrite": false },
+      "album":        { "enabled": false, "overwrite": false },
+      "albumArtist":  { "enabled": false, "overwrite": false },
+      "composer":     { "enabled": false, "overwrite": false },
+      "lyricist":     { "enabled": false, "overwrite": false },
+      "genre":        { "enabled": false, "overwrite": false },
+      "year":         { "enabled": false, "overwrite": false },
+      "trackNumber":  { "enabled": false, "overwrite": false },
+      "trackTotal":   { "enabled": false, "overwrite": false },
+      "discNumber":   { "enabled": false, "overwrite": false },
+      "discTotal":    { "enabled": false, "overwrite": false },
+      "comment":      { "enabled": false, "overwrite": false }
+    },
+    // 标题里带 instrumental / 伴奏 / 纯音乐 等标记时，不去下载歌词
+    "skipInstrumental": true
+  },
+
   // 歌词
   "lyrics": {
     "defaultEncoding": "utf-8",

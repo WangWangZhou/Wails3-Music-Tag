@@ -39,7 +39,12 @@ watch(
     if (!open) return;
     error.value = "";
     draft.fields = {};
-    for (const key of FIELDS) draft.fields[key] = { enabled: true, overwrite: true };
+    // 兜底值与后端 DefaultMatchFields 保持一致：只勾封面与歌词。
+    // 正常情况下 saved 里 15 项齐全，这里只在配置缺项时生效。
+    for (const key of FIELDS) {
+      const on = key === "cover" || key === "lyrics";
+      draft.fields[key] = { enabled: on, overwrite: on };
+    }
     try {
       const settings = await SettingsService.GetSettings();
       const saved = settings?.match?.fields ?? {};
