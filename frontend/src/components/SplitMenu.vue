@@ -1,10 +1,9 @@
 <script setup>
-// 带下拉的主段按钮：主段是一个动作，右侧箭头/hover 展开一组动作。
+// 带下拉的主段按钮：主段是一个动作，右侧箭头展开一组动作。
 //
-// 与 SplitImport 的区别是展开方式：这里鼠标移上去就展开，不需要点。
-// 因此也不能用 SplitImport 那种全屏遮罩来关闭 —— 遮罩会挡在指针下面，
-// 立刻触发 mouseleave，菜单会自己闪没。
-import { onBeforeUnmount, ref } from "vue";
+// 点箭头展开、点遮罩关闭。不用 hover：鼠标扫过工具栏时会一路弹开菜单，
+// 反而妨碍点别的按钮。
+import { ref } from "vue";
 
 import { ICONS } from "@/utils/icons";
 
@@ -26,28 +25,11 @@ const props = defineProps({
 const emit = defineEmits(["primary", "select"]);
 
 const open = ref(false);
-let closeTimer = null;
-
-function show() {
-  if (props.disabled) return;
-  clearTimeout(closeTimer);
-  open.value = true;
-}
-
-function hide() {
-  clearTimeout(closeTimer);
-  // 留一点余量：指针在按钮与菜单交界处抖一下不至于关掉。
-  closeTimer = setTimeout(() => {
-    open.value = false;
-  }, 140);
-}
 
 function onPrimary() {
   if (props.disabled) return;
   if (props.openOnPrimary) {
-    // 不用 toggle：鼠标移上来时 hover 已经把菜单展开了，
-    // 这里再取反会变成"点一下主段菜单就消失"。
-    open.value = true;
+    open.value = !open.value;
     return;
   }
   open.value = false;
@@ -64,12 +46,10 @@ function pick(item) {
   open.value = false;
   emit("select", item.key);
 }
-
-onBeforeUnmount(() => clearTimeout(closeTimer));
 </script>
 
 <template>
-  <div class="split" :class="{ open }" @mouseenter="show" @mouseleave="hide">
+  <div class="split">
     <button
       type="button"
       class="main"
@@ -97,7 +77,8 @@ onBeforeUnmount(() => clearTimeout(closeTimer));
       </svg>
     </button>
 
-    <!-- 紧贴按钮下沿，不留缝：指针穿过 4px 间隙会离开 .split，菜单会直接关掉。 -->
+    <!-- 罩层铺满窗口：点外面即关闭，不用给每个元素挂 handler。 -->
+    <div v-if="open" class="mask" @click="open = false"></div>
     <div v-if="open" class="menu">
       <button
         v-for="item in items"
@@ -174,9 +155,7 @@ onBeforeUnmount(() => clearTimeout(closeTimer));
 }
 
 .main:hover:not(:disabled),
-.main.primary:hover:not(:disabled),
-.toggle:hover:not(:disabled),
-.split.open .toggle {
+.toggle:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -193,6 +172,12 @@ onBeforeUnmount(() => clearTimeout(closeTimer));
 
 .label {
   white-space: nowrap;
+}
+
+.mask {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
 }
 
 .menu {

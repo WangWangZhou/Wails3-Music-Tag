@@ -407,6 +407,14 @@ async function confirmAction() {
           </div>
 
           <div class="group">
+            <SplitMenu
+              icon="tune"
+              :label="t('lib.edit')"
+              :title="t('lib.edit')"
+              open-on-primary
+              :items="editItems"
+              @select="onEditSelect"
+            />
             <!-- 重命名保留独立按钮：它有开/关两种状态，塞进菜单就看不出来了。 -->
             <IconButton
               name="rename"
@@ -414,14 +422,6 @@ async function confirmAction() {
               :on="store.renameEditing"
               :disabled="!store.renameEditing && store.selected.length === 0"
               @click="toggleInlineRename"
-            />
-            <SplitMenu
-              icon="more"
-              :label="t('lib.edit')"
-              :title="t('lib.edit')"
-              open-on-primary
-              :items="editItems"
-              @select="onEditSelect"
             />
           </div>
 
