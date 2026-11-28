@@ -19,6 +19,9 @@ export default {
   lib: {
     addFiles: "添加文件",
     addFolder: "添加目录",
+    // 工具栏合并按钮的短标签
+    add: "添加",
+    edit: "编辑",
     rename: "重命名",
     renameStop: "结束重命名",
     clear: "清空列表",

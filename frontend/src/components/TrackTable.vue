@@ -36,6 +36,8 @@ const emit = defineEmits([
   "rename-commit",
   "rename-cancel",
   "row-menu",
+  // 表头右键：列设置没有工具栏入口了，这里是主要入口。
+  "columns",
 ]);
 const { t } = useI18n();
 const columns = useColumnsStore();
@@ -296,6 +298,7 @@ async function stopResize() {
       <div
         class="head"
         :style="{ gridTemplateColumns: gridTemplate, width: `${gridWidth}px` }"
+        @contextmenu.prevent.stop="emit('columns')"
       >
         <div class="cell cell-check">
           <input

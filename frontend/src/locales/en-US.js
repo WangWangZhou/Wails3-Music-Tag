@@ -19,6 +19,8 @@ export default {
   lib: {
     addFiles: "Add files",
     addFolder: "Add folder",
+    add: "Add",
+    edit: "Edit",
     rename: "Rename",
     renameStop: "Finish renaming",
     clear: "Clear list",

@@ -13,6 +13,7 @@ import MatchStrategyDialog from "@/components/MatchStrategyDialog.vue";
 import RenameDialog from "@/components/RenameDialog.vue";
 import SearchPanel from "@/components/SearchPanel.vue";
 import SettingsMenu from "@/components/SettingsMenu.vue";
+import SplitMenu from "@/components/SplitMenu.vue";
 import TrackTable from "@/components/TrackTable.vue";
 import TagEditor from "@/components/TagEditor.vue";
 import { useColumnsStore } from "@/stores/columns";
@@ -68,7 +69,6 @@ const strategyOpen = ref(false);
 const convertOpen = ref(false);
 // convertIds 由右键菜单显式指定目标：空数组时回落到"选区或当前行"。
 const convertIds = ref([]);
-const columnsOpen = ref(false);
 const batchMatching = ref(false);
 
 // ---------- 右键菜单 ----------
@@ -142,12 +142,47 @@ const confirmConfig = computed(() => {
   };
 });
 
-// 四个入口共用同一个匹配面板，只是初始模式不同：
-// 在线匹配=全部，图片源/歌词源/组合标签源只打对应能力的源。
+// 三个数据源入口共用同一个匹配面板，只是初始模式不同：
+// 图片源/歌词源/组合标签源各打对应能力的源。
+// 「全部查找」已删除：它和组合标签走同一条 SearchCandidates，结果完全一样。
 function openSource(mode) {
   if (!store.activeId) return;
   matchMode.value = mode;
   matchOpen.value = true;
+}
+
+// ---------- 工具栏的两个下拉 ----------
+// 主段直接打开目录（原来那个蓝底主按钮），下拉补上"添加文件"。
+const addItems = computed(() => [
+  { key: "folder", label: t("lib.addFolder"), disabled: store.importing },
+  { key: "files", label: t("lib.addFiles"), disabled: store.importing },
+]);
+
+function onAddSelect(key) {
+  if (key === "folder") store.importFolder();
+  else if (key === "files") store.importFiles();
+}
+
+// 原来并排的四个单条操作。禁用条件与原按钮保持一致 ——
+// 菜单项变灰，比点下去没反应要清楚。
+const editItems = computed(() => [
+  { key: "convert", label: t("convert.open"), disabled: !store.activeId && store.selected.length === 0 },
+  { key: "cover", label: t("match.imageSource"), disabled: !store.activeId },
+  { key: "lyrics", label: t("match.lyricSource"), disabled: !store.activeId },
+  { key: "tags", label: t("match.tagSource"), disabled: !store.activeId },
+]);
+
+function onEditSelect(key) {
+  switch (key) {
+    case "convert":
+      convertOpen.value = true;
+      break;
+    case "cover":
+    case "lyrics":
+    case "tags":
+      openSource(key);
+      break;
+  }
 }
 // savePreview 非空时显示确认条：先让用户看到"将写入几条、跳过几条"，
 // 再决定是否落盘。批量保存是少数不可撤销的操作。
@@ -165,7 +200,7 @@ const anyDialogOpen = computed(
     matchOpen.value ||
     strategyOpen.value ||
     convertOpen.value ||
-    columnsOpen.value ||
+    columns.pickerOpen ||
     Boolean(savePreview.value) ||
     Boolean(pending.value)
 );
@@ -226,14 +261,6 @@ async function confirmSave() {
   const ids = (savePreview.value?.willWrite ?? []).map((track) => track.id);
   savePreview.value = null;
   if (ids.length > 0) await store.saveIds(ids);
-}
-
-// openMatch 针对当前选中的那一首，一打开就自动搜索。
-// 匹配只改内存，需要用户再点保存。
-function openMatch() {
-  if (!store.activeId) return;
-  matchMode.value = "all";
-  matchOpen.value = true;
 }
 
 // startBatchMatch 只收集候选，随后把用户带到复核队列逐条确认。
@@ -366,11 +393,21 @@ async function confirmAction() {
       <div class="toolbar">
         <div class="toolbar-left">
           <div class="group">
-            <IconButton name="addFolder" primary :title="t('lib.addFolder')" :disabled="store.importing" @click="store.importFolder()" />
-            <IconButton name="addFiles" :title="t('lib.addFiles')" :disabled="store.importing" @click="store.importFiles()" />
+            <!-- 两个导入动作合成一个主段 + 下拉：主段就是最常用的"打开目录"。 -->
+            <SplitMenu
+              icon="addFolder"
+              primary
+              :label="t('lib.add')"
+              :title="t('lib.addFolder')"
+              :disabled="store.importing"
+              :items="addItems"
+              @primary="store.importFolder()"
+              @select="onAddSelect"
+            />
           </div>
 
           <div class="group">
+            <!-- 重命名保留独立按钮：它有开/关两种状态，塞进菜单就看不出来了。 -->
             <IconButton
               name="rename"
               :title="store.renameEditing ? t('lib.renameStop') : t('lib.rename')"
@@ -378,11 +415,14 @@ async function confirmAction() {
               :disabled="!store.renameEditing && store.selected.length === 0"
               @click="toggleInlineRename"
             />
-            <IconButton name="convert" :title="t('convert.open')" :disabled="!store.activeId && store.selected.length === 0" @click="convertOpen = true" />
-            <IconButton name="imageSource" :title="t('match.imageSource')" :disabled="!store.activeId" @click="openSource('cover')" />
-            <IconButton name="lyricSource" :title="t('match.lyricSource')" :disabled="!store.activeId" @click="openSource('lyrics')" />
-            <IconButton name="tagSource" :title="t('match.tagSource')" :disabled="!store.activeId" @click="openSource('tags')" />
-            <IconButton name="match" :title="t('match.open')" :disabled="!store.activeId" @click="openMatch" />
+            <SplitMenu
+              icon="more"
+              :label="t('lib.edit')"
+              :title="t('lib.edit')"
+              open-on-primary
+              :items="editItems"
+              @select="onEditSelect"
+            />
           </div>
 
           <div class="group">
@@ -412,7 +452,6 @@ async function confirmAction() {
 
           <div class="group">
             <IconButton name="magic" :title="t('match.strategyTitle')" @click="strategyOpen = true" />
-            <IconButton name="columns" :title="t('lib.columns')" @click="columnsOpen = true" />
           </div>
         </div>
 
@@ -495,6 +534,7 @@ async function confirmAction() {
         @rename-commit="store.commitRename"
         @rename-cancel="store.cancelRename"
         @row-menu="openRowMenu"
+        @columns="columns.openPicker()"
       />
     </div>
 
@@ -522,7 +562,7 @@ async function confirmAction() {
       </div>
     </div>
 
-    <ColumnPicker :open="columnsOpen" @close="columnsOpen = false" />
+    <ColumnPicker :open="columns.pickerOpen" @close="columns.closePicker()" />
     <BatchEditDialog
       :open="batchOpen"
       :count="store.selected.length"

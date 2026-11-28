@@ -17,6 +17,8 @@ export const useColumnsStore = defineStore("columns", {
     visible: [...DEFAULT_VISIBLE],
     widths: { ...DEFAULT_WIDTHS },
     widthMode: "auto",
+    // 列设置弹窗是否打开，见 actions.openPicker。
+    pickerOpen: false,
   }),
 
   getters: {
@@ -89,6 +91,16 @@ export const useColumnsStore = defineStore("columns", {
   },
 
   actions: {
+    // 列设置弹窗的开关放在 store 里：工具栏不再有这个入口，
+    // 现在从表头右键和设置菜单进，两个入口需要共享同一份状态。
+    openPicker() {
+      this.pickerOpen = true;
+    },
+
+    closePicker() {
+      this.pickerOpen = false;
+    },
+
     syncFromSettings() {
       const settings = useSettingsStore();
       const ui = settings.value?.ui || {};

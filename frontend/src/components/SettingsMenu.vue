@@ -8,6 +8,7 @@ import { useRoute, useRouter } from "vue-router";
 
 import IconButton from "@/components/IconButton.vue";
 import { SUPPORTED_LOCALES, setLocale } from "@/locales";
+import { useColumnsStore } from "@/stores/columns";
 import { useMatchStore } from "@/stores/match";
 import { useSettingsStore } from "@/stores/settings";
 
@@ -16,6 +17,7 @@ const router = useRouter();
 const route = useRoute();
 const settings = useSettingsStore();
 const match = useMatchStore();
+const columns = useColumnsStore();
 
 const open = ref(false);
 const trigger = ref(null);
@@ -51,6 +53,12 @@ function toggle() {
 function go(path) {
   close();
   if (route.path !== path) router.push(path);
+}
+
+// 列设置是弹窗而不是路由，先收起菜单再打开，否则菜单会盖在弹窗上面。
+function openColumns() {
+  close();
+  columns.openPicker();
 }
 
 async function changeLocale(code) {
@@ -139,6 +147,9 @@ onBeforeUnmount(() => {
 
         <div class="divider"></div>
 
+        <button type="button" class="item" role="menuitem" @click="openColumns">
+          {{ t("lib.columns") }}
+        </button>
         <button
           type="button"
           class="item"

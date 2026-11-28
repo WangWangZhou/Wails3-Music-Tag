@@ -19,6 +19,8 @@ export default {
   lib: {
     addFiles: "ファイルを追加",
     addFolder: "フォルダーを追加",
+    add: "追加",
+    edit: "編集",
     rename: "名前を変更",
     renameStop: "名前変更を終了",
     clear: "リストを空にする",
