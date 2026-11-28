@@ -3,26 +3,15 @@ import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
-import { SystemService } from "@backend/service";
 import { useAppStore } from "@/stores/app";
-import { useToastStore } from "@/stores/toast";
-import { describeError } from "@/utils/error";
 
 const { t } = useI18n();
 const router = useRouter();
 const appStore = useAppStore();
-const toast = useToastStore();
 
 const info = computed(() => appStore.info);
 const version = computed(() => info.value?.version || "—");
 const product = computed(() => info.value?.product || "Melotag");
-
-// 三个目录都要能直接打开：用户来这一页多半是为了找它们。
-const pathRows = computed(() => [
-  { key: "data", label: t("about.dataPath"), value: info.value?.paths?.data || "" },
-  { key: "log", label: t("about.logPath"), value: info.value?.paths?.log || "" },
-  { key: "cache", label: t("about.cachePath"), value: info.value?.paths?.cache || "" },
-]);
 
 onMounted(async () => {
   // 直接进这一页时 App.vue 的那次加载可能还没回来，兜底拉一次。
@@ -34,15 +23,6 @@ onMounted(async () => {
     }
   }
 });
-
-async function openPath(path) {
-  if (!path) return;
-  try {
-    await SystemService.OpenPath(path);
-  } catch (err) {
-    toast.error(describeError(err));
-  }
-}
 </script>
 
 <template>
@@ -74,10 +54,6 @@ async function openPath(path) {
     <section class="card">
       <h2 class="card-title">{{ t("about.env") }}</h2>
       <div class="row">
-        <span class="label">{{ t("about.version") }}</span>
-        <span class="mono">{{ version }}</span>
-      </div>
-      <div class="row">
         <span class="label">{{ t("about.platform") }}</span>
         <span class="mono">{{ info?.platform || t("meta.unknown") }}</span>
       </div>
@@ -85,18 +61,6 @@ async function openPath(path) {
         <span class="label">{{ t("about.arch") }}</span>
         <span class="mono">{{ info?.arch || t("meta.unknown") }}</span>
       </div>
-    </section>
-
-    <section class="card">
-      <h2 class="card-title">{{ t("about.paths") }}</h2>
-      <div v-for="item in pathRows" :key="item.key" class="row">
-        <span class="label">{{ item.label }}</span>
-        <code class="path mono" :title="item.value">{{ item.value || "—" }}</code>
-        <button class="mini" :disabled="!item.value" @click="openPath(item.value)">
-          {{ t("about.open") }}
-        </button>
-      </div>
-      <p class="note">{{ t("about.pathsNote") }}</p>
     </section>
 
     <section class="card">
@@ -234,43 +198,6 @@ async function openPath(path) {
   flex: none;
   font-size: 12px;
   color: var(--text-2);
-}
-
-/* 路径可能很长，省略号 + title 看全文，不要把卡片撑出横向滚动。 */
-.path {
-  flex: 1;
-  min-width: 0;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-2, rgba(0, 0, 0, 0.03));
-  color: var(--text);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mini {
-  flex: none;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-2);
-  font-family: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.mini:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.mini:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .text {

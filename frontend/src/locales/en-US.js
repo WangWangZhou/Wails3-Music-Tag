@@ -425,7 +425,7 @@ export default {
     history: "History",
     language: "Language",
     theme: "Theme",
-    settings: "Open settings…",
+    settings: "Open settings",
     about: "About",
   },
   ctx: {
@@ -485,22 +485,14 @@ export default {
   },
   about: {
     title: "About",
-    sub: "Version, runtime and data locations",
+    sub: "Version and runtime",
     back: "Back to library",
     tagline: "A local-first music tag editor",
     intro:
       "All tag reads and writes stay on this machine; audio and metadata are never uploaded. Online providers are contacted only when you press Search.",
     env: "Runtime",
-    version: "Version",
     platform: "Platform",
     arch: "Architecture",
-    paths: "Data locations",
-    dataPath: "Data",
-    logPath: "Logs",
-    cachePath: "Cache",
-    open: "Open",
-    pathsNote:
-      "The library index, tag cache and history snapshots live in the data directory — back it up or move it to another machine as a whole.",
     stack: "Built with",
     stackValue: "Wails v3 · Go · Vue 3 · Vite",
     license: "License",

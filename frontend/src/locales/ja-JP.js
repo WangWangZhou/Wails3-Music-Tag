@@ -425,7 +425,7 @@ export default {
     history: "履歴",
     language: "表示言語",
     theme: "テーマ",
-    settings: "設定を開く…",
+    settings: "設定を開く",
     about: "このアプリについて",
   },
   ctx: {
@@ -485,22 +485,14 @@ export default {
   },
   about: {
     title: "このアプリについて",
-    sub: "バージョン・実行環境・データの場所",
+    sub: "バージョンと実行環境",
     back: "ライブラリに戻る",
     tagline: "ローカル優先の音楽タグエディター",
     intro:
       "タグの読み書きはすべてこの端末で完結し、音源やメタデータを送信しません。オンラインの取得元に接続するのは「検索」を押したときだけです。",
     env: "実行環境",
-    version: "バージョン",
     platform: "プラットフォーム",
     arch: "アーキテクチャ",
-    paths: "データの場所",
-    dataPath: "データ",
-    logPath: "ログ",
-    cachePath: "キャッシュ",
-    open: "開く",
-    pathsNote:
-      "ライブラリ索引・タグキャッシュ・履歴スナップショットはデータフォルダーにあります。まるごとバックアップ・移行できます。",
     stack: "使用技術",
     stackValue: "Wails v3 · Go · Vue 3 · Vite",
     license: "ライセンス",

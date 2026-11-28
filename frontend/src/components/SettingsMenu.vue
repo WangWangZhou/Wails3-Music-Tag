@@ -8,7 +8,6 @@ import { useRoute, useRouter } from "vue-router";
 
 import IconButton from "@/components/IconButton.vue";
 import { SUPPORTED_LOCALES, setLocale } from "@/locales";
-import { useAppStore } from "@/stores/app";
 import { useMatchStore } from "@/stores/match";
 import { useSettingsStore } from "@/stores/settings";
 
@@ -17,15 +16,11 @@ const router = useRouter();
 const route = useRoute();
 const settings = useSettingsStore();
 const match = useMatchStore();
-const appStore = useAppStore();
 
 const open = ref(false);
 const trigger = ref(null);
 const panel = ref(null);
 const pos = ref({ top: 0, right: 0 });
-
-const version = computed(() => appStore.info?.version || "");
-const theme = computed(() => settings.resolvedTheme || "light");
 const queueCount = computed(() => match.queueRemaining);
 
 // 面板挂在 body 上，用视口坐标定位：放进工具栏会被 overflow 裁掉。
@@ -64,11 +59,8 @@ async function changeLocale(code) {
   await settings.setLocale(code);
 }
 
-async function toggleTheme() {
-  const next = theme.value === "dark" ? "light" : "dark";
-  // 先改 DOM 再落盘：等后端往返才变色会让人以为点了没反应。
-  document.documentElement.dataset.theme = next;
-  await settings.setTheme(next);
+async function changeTheme(mode) {
+  await settings.setTheme(mode);
 }
 
 function onDocPointerDown(event) {
@@ -127,9 +119,15 @@ onBeforeUnmount(() => {
         </div>
         <div class="row">
           <span class="row-label">{{ t("menu.theme") }}</span>
-          <button type="button" class="mini" @click="toggleTheme">
-            {{ theme === "dark" ? t("theme.dark") : t("theme.light") }}
-          </button>
+          <select
+            class="select"
+            :value="settings.themeSetting"
+            @change="changeTheme($event.target.value)"
+          >
+            <option v-for="mode in ['system', 'light', 'dark']" :key="mode" :value="mode">
+              {{ t(`theme.${mode}`) }}
+            </option>
+          </select>
         </div>
 
         <div class="divider"></div>
@@ -143,8 +141,7 @@ onBeforeUnmount(() => {
         >
           {{ t("menu.settings") }}
         </button>
-        <!-- 版本号跟着入口一起显示：它原先只是底部一行静态文字，
-             现在既当入口又保留"一眼看到版本"的作用。 -->
+        <!-- 版本号只在关于页显示：菜单里再挂一遍会让这一行看起来像状态而不是入口。 -->
         <button
           type="button"
           class="item"
@@ -152,8 +149,7 @@ onBeforeUnmount(() => {
           :class="{ active: route.path === '/about' }"
           @click="go('/about')"
         >
-          <span>{{ t("menu.about") }}</span>
-          <span v-if="version" class="ver mono">{{ version }}</span>
+          {{ t("menu.about") }}
         </button>
       </div>
     </Teleport>
@@ -234,39 +230,16 @@ onBeforeUnmount(() => {
   color: var(--text-2);
 }
 
+/* 与设置页一致：不再用 appearance: none 留白，交给系统箭头。
+   两个下拉固定同宽，否则「简体中文」和「浅色」宽度不同，左边缘会错开。 */
 .select {
-  appearance: none;
-  padding: 4px 22px 4px 8px;
+  width: 108px;
+  padding: 4px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
   font-size: 12px;
   cursor: pointer;
-}
-
-.mini {
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-2);
-  font-family: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.mini:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.ver {
-  font-size: 11px;
-  color: var(--text-3);
-}
-
-.mono {
-  font-family: "Cascadia Mono", "Consolas", monospace;
 }
 </style>
