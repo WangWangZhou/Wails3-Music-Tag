@@ -52,6 +52,21 @@ func (s *LibraryService) ImportPaths(req model.ImportRequest) (*model.ScanReport
 
 	h.Finish(model.TaskStatusDone, "")
 	report.TaskID = h.ID()
+
+	// 扫描只做了格式嗅探，标签还是空的。不在这里补齐的话，列表里标题/艺术家/
+	// 专辑这些列全是「—」，用户必须逐行点开才看得到，关键词搜索也只能命中文件名。
+	//
+	// 必须另起一个任务而不是复用 h：
+	//  1. 进度条总数要按"待读标签数"算，塞进扫描任务会把百分比算错；
+	//  2. h.Finish 已经 cancel 了它的 Context，拿它去读盘会立刻返回取消。
+	// 已有同种任务在跑（比如用户刚点了标签列排序）时 Begin 返回 ErrBusy，
+	// 直接跳过即可——那个任务本来就会把标签读完。
+	if pending := s.store.PendingTags(); pending > 0 {
+		if th, terr := s.tasks.Begin(task.KindTags, pending); terr == nil {
+			s.store.LoadAllTags(th.Context(), th)
+			th.Finish(model.TaskStatusDone, "")
+		}
+	}
 	return &report, nil
 }
 

@@ -74,6 +74,29 @@ func TestPipeline(t *testing.T) {
 		}
 	}
 
+	// 扫描阶段也不读标签。服务层（LibraryService.ImportPaths）据此在导入后
+	// 补一次 LoadAllTags，否则列表里的标题/艺术家/专辑全是空值，
+	// 用户必须逐行点开才看得到，关键词语也搜不到标签。
+	if pending := store.PendingTags(); pending != copied {
+		t.Fatalf("导入后待读标签数不符: want %d got %d", copied, pending)
+	}
+	tagHandle, err := manager.Begin(task.KindTags, copied)
+	if err != nil {
+		t.Fatalf("创建标签任务失败: %v", err)
+	}
+	loaded, tagFailed := store.LoadAllTags(context.Background(), tagHandle)
+	tagHandle.Finish(model.TaskStatusDone, "")
+	if loaded == 0 {
+		t.Fatalf("没有任何文件读到标签（失败 %d 个）", tagFailed)
+	}
+	if pending := store.PendingTags(); pending != 0 {
+		t.Errorf("仍有 %d 个文件未读标签", pending)
+	}
+	// 读完标签后列表行必须带上投影，否则列里还是空。
+	if rows := store.Query(model.ListQuery{Limit: 10}); len(rows.Items) > 0 && !rows.Items[0].TagsRead {
+		t.Error("标签已读完，列表行却仍标记为未读")
+	}
+
 	// 模拟"按时长排序"触发的全量补探测。
 	probeHandle, err := manager.Begin(task.KindProbe, 0)
 	if err != nil {

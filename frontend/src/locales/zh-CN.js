@@ -64,6 +64,7 @@ export default {
     colBitrate: "码率",
     colStatus: "状态",
     statusUnread: "待解析",
+    tagsUnread: "待读取",
     statusReady: "就绪",
     statusFailed: "失败",
     total: "共 {n} 首",

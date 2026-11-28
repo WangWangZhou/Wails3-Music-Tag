@@ -64,6 +64,7 @@ export default {
     colBitrate: "ビットレート",
     colStatus: "状態",
     statusUnread: "未解析",
+    tagsUnread: "未読み込み",
     statusReady: "準備完了",
     statusFailed: "失敗",
     total: "全 {n} 曲",

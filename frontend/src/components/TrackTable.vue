@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useI18n } from "vue-i18n";
 
 import { useColumnsStore } from "@/stores/columns";
-import { COLUMN_BY_KEY, cellValue } from "@/utils/columns";
+import { COLUMN_BY_KEY, TAG_KEYS, cellValue } from "@/utils/columns";
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
@@ -193,6 +193,8 @@ function cellText(key, item) {
 }
 
 function isEmptyCell(key, item) {
+  // 「待读取」同样是占位符，应当和「—」一样淡显，不能看起来像真数据。
+  if (item.tagsRead === false && TAG_KEYS.has(key)) return true;
   const v = cellText(key, item);
   return v === "—" || v === "";
 }

@@ -64,6 +64,7 @@ export default {
     colBitrate: "Bitrate",
     colStatus: "Status",
     statusUnread: "Pending",
+    tagsUnread: "Not read",
     statusReady: "Ready",
     statusFailed: "Failed",
     total: "{n} tracks",

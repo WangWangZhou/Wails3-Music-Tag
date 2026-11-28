@@ -44,6 +44,24 @@ function text(value, fallback = "—") {
   return value === undefined || value === null || value === "" ? fallback : String(value);
 }
 
+// 这些列的值全部来自文件内的标签，标签没读进来时一律是空值。
+// 与 props 派生的列（时长/码率）不同：后者有 props.probed 可以判断，
+// 前者只能看 tagsRead，否则「还没读」和「文件里真的没有」长得一模一样。
+export const TAG_KEYS = new Set([
+  "title",
+  "artist",
+  "album",
+  "albumArtist",
+  "year",
+  "trackNumber",
+  "genre",
+  "composer",
+  "lyricist",
+  "comment",
+  "cover",
+  "lyrics",
+]);
+
 function num(value, suffix = "") {
   if (!value || value <= 0) return "—";
   return `${value}${suffix}`;
@@ -52,6 +70,10 @@ function num(value, suffix = "") {
 // 单元格取值集中在这里，表头与行只是调用者：
 // 避免"排序用的是 A 字段、显示的是 B 字段"这类口径漂移。
 export function cellValue(key, item, t) {
+  // 标签还没读进来时，这些列统一显示「待读取」。
+  // 用「—」会让用户以为文件里真的没有标题或封面，而实际上只是没读。
+  if (item.tagsRead === false && TAG_KEYS.has(key)) return t("lib.tagsUnread");
+
   switch (key) {
     case "fileName":
       // 这一列标的是文件名，就显示磁盘上的名字；标题另有单独的列。
