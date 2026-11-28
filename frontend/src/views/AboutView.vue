@@ -3,6 +3,7 @@ import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
+import appIcon from "@/assets/app-icon.png";
 import { useAppStore } from "@/stores/app";
 
 const { t } = useI18n();
@@ -36,12 +37,9 @@ onMounted(async () => {
     </header>
 
     <section class="card hero">
-      <div class="mark">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-          <path d="M19 6v12.5a3.5 3.5 0 1 1-3-3.4V6l8-1.6V15" />
-          <circle cx="12" cy="21" r="3.4" />
-        </svg>
-      </div>
+      <!-- 用真实应用图标（build/appicon.png 缩到 168px）：手绘 SVG 和窗口
+           左上角那个图标长得不一样，反而让人以为是两个产品。 -->
+      <img class="mark" :src="appIcon" alt="" />
       <div class="hero-text">
         <h2 class="app-name">{{ product }}</h2>
         <p class="version mono">v{{ version }}</p>
@@ -137,23 +135,19 @@ onMounted(async () => {
 .hero {
   flex-direction: row;
   align-items: center;
-  gap: 14px;
+  gap: 20px;
+  /* 品牌卡是这一页的门面，原来 ~78px 太单薄。
+     156px 大约是原来的两倍，84px 图标上下各留 36px。 */
+  min-height: 156px;
+  padding: 18px 22px;
 }
 
 .mark {
-  width: 52px;
-  height: 52px;
+  width: 84px;
+  height: 84px;
   flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 14px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.mark svg {
-  width: 26px;
-  height: 26px;
+  border-radius: 20px;
+  /* 图标自带渐变底与圆角，不再叠背景色。 */
 }
 
 .hero-text {
