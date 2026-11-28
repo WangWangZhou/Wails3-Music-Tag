@@ -205,7 +205,7 @@ function formatSize(bytes) {
 </script>
 
 <template>
-  <aside class="editor" :class="{ dragging, loading: loading && Boolean(track) }">
+  <aside class="editor" :class="{ dragging }">
     <header class="head">
       <div class="head-left">
         <button
@@ -246,7 +246,8 @@ function formatSize(bytes) {
 
     <!-- 只在"还没有任何曲目"时出占位。切歌期间保留上一首的完整结构：
          用 v-if 卸载重建会让 tabs 与整张表单塌缩再展开，连按方向键就是连续闪烁，
-         还会顺手把滚动位置清零。加载反馈改由头部那条 2px 进度条承担。 -->
+         还会顺手把滚动位置清零。切歌本身不另做加载提示——GetTrack 读本地标签
+         通常只有几十毫秒，加动效反而比静默替换更吵。 -->
     <div v-if="!track" class="placeholder">
       <template v-if="loading">
         <p class="muted">{{ t("footer.busy") }}…</p>
@@ -480,7 +481,6 @@ function formatSize(bytes) {
 }
 
 .head {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -488,42 +488,6 @@ function formatSize(bytes) {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
   flex: none;
-}
-
-/* 切歌时的加载反馈：一条 2px 的滑动光带贴在头部下沿。
-   绝对定位，不占高度，换内容前后布局完全不变——这正是它取代
-   「整块 body 换成居中提示」的原因。 */
-.editor.loading .head::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  background-size: 45% 100%;
-  background-repeat: no-repeat;
-  animation: head-progress 0.9s linear infinite;
-  pointer-events: none;
-}
-
-@keyframes head-progress {
-  from {
-    background-position: -45% 0;
-  }
-  to {
-    background-position: 145% 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .editor.loading .head::after {
-    animation: none;
-    /* 不做位移动画时改成整条常亮，否则 45% 宽的渐变看起来像没画完。 */
-    background: var(--accent);
-    background-size: 100% 100%;
-    opacity: 0.45;
-  }
 }
 
 .head-left {
