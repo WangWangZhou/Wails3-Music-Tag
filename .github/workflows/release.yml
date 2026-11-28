@@ -89,19 +89,25 @@ jobs:
       # 直接用 makensis，不走 task package：后者的 deps 里有 build 任务，
       # 会把整个项目按 Wails 流程重编一遍，与上面 go build 的产物重复且版本戳可能不一致。
       # wails_tools.nsh 里的默认值是 "My Company"/"My Product"，这里用 -D 覆盖成真实信息。
+      # 参数走数组 splatting：写成 -DKEY=$var 时 $var 在部分场景不会被展开，
+      # 会原样传给 makensis 并让 VIProductVersion 报格式错误。
       - name: Build NSIS installer
         working-directory: build/windows/nsis
         shell: pwsh
         run: |
           $version = "${{ github.ref_name }}".TrimStart("v")
-          makensis `
-            -DINFO_PROJECTNAME=melotag `
-            -DINFO_PRODUCTNAME=Melotag `
-            -DINFO_COMPANYNAME=WangWangZhou `
-            -DINFO_PRODUCTVERSION=$version `
-            -DINFO_COPYRIGHT="(c) 2026, WangWangZhou" `
-            -DARG_WAILS_AMD64_BINARY="${{ github.workspace }}\bin\melotag.exe" `
-            project.nsi
+          # project.nsi 自己会给这个值补 ".0" 拼成四段，所以这里保持三段。
+          $defs = @(
+            "-DINFO_PROJECTNAME=melotag",
+            "-DINFO_PRODUCTNAME=Melotag",
+            "-DINFO_COMPANYNAME=WangWangZhou",
+            "-DINFO_PRODUCTVERSION=$version",
+            "-DINFO_COPYRIGHT=(c) 2026, WangWangZhou",
+            "-DARG_WAILS_AMD64_BINARY=${{ github.workspace }}\bin\melotag.exe"
+          )
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) { $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          & $makensis @defs project.nsi
           if (-not (Test-Path "..\..\..\bin\melotag-amd64-installer.exe")) { throw "安装器未生成" }
 
       - name: Package
