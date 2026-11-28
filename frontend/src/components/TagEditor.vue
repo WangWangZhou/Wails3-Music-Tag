@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import CoverPanel from "@/components/CoverPanel.vue";
+import IconButton from "@/components/IconButton.vue";
 import LyricsPanel from "@/components/LyricsPanel.vue";
 import { useLibraryStore } from "@/stores/library";
 
@@ -111,20 +112,19 @@ function formatSize(bytes) {
         <p v-else class="subtitle muted">{{ t("lib.editorEmpty") }}</p>
       </div>
       <div v-if="track" class="head-actions">
-        <button
-          class="button button-small"
+        <IconButton
+          name="discard"
+          :title="t('lib.discard')"
           :disabled="!dirty || saving"
           @click="emit('discard')"
-        >
-          {{ t("lib.discard") }}
-        </button>
-        <button
-          class="button button-small button-primary"
+        />
+        <IconButton
+          name="save"
+          primary
+          :title="caps.writable ? (saving ? t('lib.saving') : t('lib.save')) : t('lib.readonly')"
           :disabled="!dirty || saving || !caps.writable"
           @click="emit('save')"
-        >
-          {{ saving ? t("lib.saving") : t("lib.save") }}
-        </button>
+        />
       </div>
     </header>
 
@@ -159,22 +159,6 @@ function formatSize(bytes) {
       <div v-if="!caps.writable" class="readonly-note">
         <strong>{{ t("lib.readonly") }}</strong>
         <span>{{ caps.reason }}</span>
-      </div>
-
-      <div class="quick-actions">
-        <span class="quick-label">{{ t("lib.quickImport") }}</span>
-        <button class="button button-tiny" :disabled="!caps.writable" @click="importCoverFile">
-          {{ t("lib.quickCoverFile") }}
-        </button>
-        <button class="button button-tiny" :disabled="!caps.writable" @click="importLyricsFile">
-          {{ t("lib.quickLyricsFile") }}
-        </button>
-        <button class="button button-tiny" @click="emit('quick-media', 'cover')">
-          {{ t("lib.quickCoverNet") }}
-        </button>
-        <button class="button button-tiny" @click="emit('quick-media', 'lyrics')">
-          {{ t("lib.quickLyricsNet") }}
-        </button>
       </div>
 
       <label class="field">
@@ -267,6 +251,22 @@ function formatSize(bytes) {
         </label>
       </div>
 
+      <div class="quick-actions">
+        <span class="quick-label">{{ t("lib.quickImport") }}</span>
+        <button class="button button-tiny" :disabled="!caps.writable" @click="importCoverFile">
+          {{ t("lib.quickCoverFile") }}
+        </button>
+        <button class="button button-tiny" :disabled="!caps.writable" @click="importLyricsFile">
+          {{ t("lib.quickLyricsFile") }}
+        </button>
+        <button class="button button-tiny" @click="emit('quick-media', 'cover')">
+          {{ t("lib.quickCoverNet") }}
+        </button>
+        <button class="button button-tiny" @click="emit('quick-media', 'lyrics')">
+          {{ t("lib.quickLyricsNet") }}
+        </button>
+      </div>
+
       <label class="field">
         <span class="label">{{ t("lib.comment") }}</span>
         <textarea class="input textarea" rows="3" :value="form.comment" @change="onText('comment', $event)"></textarea>
@@ -330,12 +330,17 @@ function formatSize(bytes) {
 
 .head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
   flex: none;
+}
+
+.head-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .title {
@@ -348,7 +353,7 @@ function formatSize(bytes) {
   margin: 2px 0 0;
   font-size: 12px;
   color: var(--text-2);
-  max-width: 220px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

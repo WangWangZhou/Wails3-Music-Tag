@@ -26,18 +26,18 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
   },
 
   // 在线源：order 即优先级，enabled 是总开关。
-  // 默认只开前两个（标签 + 封面），其余按需打开。
+  // 默认只开 QQ 音乐与网易云音乐两个国内 Web 接口，其余按需打开。
   "providers": {
     "order": ["musicbrainz", "coverart", "itunes", "lrclib", "lastfm", "netease", "qq", "kugou", "kuwo"],
     "enabled": {
-      "musicbrainz": true,
-      "coverart": true,
+      "musicbrainz": false,
+      "coverart": false,
       "itunes": false,
       "lrclib": false,
       // Last.fm 需要自己的 API Key，填写后把这里改成 true
       "lastfm": false,
-      "netease": false,
-      "qq": false,
+      "netease": true,
+      "qq": true,
       "kugou": false,
       "kuwo": false
     },
@@ -58,6 +58,8 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
       "kugou":       { "tags": true, "cover": true, "lyrics": true },
       "kuwo":        { "tags": true, "cover": true, "lyrics": false }
     },
+    // 需要 Key 的源统一在这里填；lastfmApiKey 是旧配置兼容键
+    "apiKeys": { "lastfm": "" },
     "lastfmApiKey": ""
   },
 
@@ -98,7 +100,9 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
     "compactRows": false,
     "defaultSort": { "field": "fileName", "desc": false },
     "columnOrder": ["fileName", "dir", "format", "title", "artist", "album", "albumArtist", "year", "trackNumber", "genre", "composer", "lyricist", "comment", "cover", "lyrics", "bitDepth", "channels", "sampleRate", "bitrate", "duration", "modTime", "status"],
-    "visibleColumns": ["fileName", "title", "artist", "album", "format", "duration", "bitrate", "status"]
+    "visibleColumns": ["fileName", "title", "artist", "album", "format", "duration", "bitrate", "status"],
+    // auto 按窗口铺满；fixed 保持下方 columnWidths 的像素宽度，列多时横向滚动
+    "columnWidthMode": "auto"
   },
 
   // 历史快照：容量按"数据库 + 封面文件"合计计算

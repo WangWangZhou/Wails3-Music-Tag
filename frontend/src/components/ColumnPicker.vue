@@ -24,6 +24,26 @@ const columns = useColumnsStore();
         <button class="close" @click="emit('close')">×</button>
       </header>
 
+      <div class="mode-row">
+        <span class="mode-label">{{ t("lib.columnWidthMode") }}</span>
+        <div class="mode-switch">
+          <button
+            class="mode"
+            :class="{ on: columns.widthMode === 'auto' }"
+            @click="columns.setWidthMode('auto')"
+          >
+            {{ t("lib.columnWidthAuto") }}
+          </button>
+          <button
+            class="mode"
+            :class="{ on: columns.widthMode === 'fixed' }"
+            @click="columns.setWidthMode('fixed')"
+          >
+            {{ t("lib.columnWidthFixed") }}
+          </button>
+        </div>
+      </div>
+
       <ul class="list">
         <li v-for="key in columns.all" :key="key" class="item">
           <label class="pick">
@@ -51,7 +71,7 @@ const columns = useColumnsStore();
 
       <footer class="foot">
         <button class="button" @click="columns.reset()">{{ t("lib.columnsReset") }}</button>
-        <button class="button button-primary" @click="emit('close')">{{ t("lib.confirm") }}</button>
+        <button class="button button-primary" @click="emit('close')">{{ t("lib.columnsConfirm") }}</button>
       </footer>
     </div>
   </div>
@@ -104,6 +124,45 @@ const columns = useColumnsStore();
   font-size: 20px;
   line-height: 1;
   cursor: pointer;
+}
+
+.mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mode-label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.mode-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.mode {
+  padding: 4px 10px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mode + .mode {
+  border-left: 1px solid var(--border);
+}
+
+.mode.on {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .list {

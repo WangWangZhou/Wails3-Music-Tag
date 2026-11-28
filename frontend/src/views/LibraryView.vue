@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import BatchEditDialog from "@/components/BatchEditDialog.vue";
 import ColumnPicker from "@/components/ColumnPicker.vue";
 import ConvertDialog from "@/components/ConvertDialog.vue";
+import IconButton from "@/components/IconButton.vue";
 import MatchDialog from "@/components/MatchDialog.vue";
 import RenameDialog from "@/components/RenameDialog.vue";
 import TrackTable from "@/components/TrackTable.vue";
@@ -129,47 +130,30 @@ async function startBatchMatch() {
 
 <template>
   <div class="workspace">
-    <div class="main" data-file-drop-target :title="t('lib.dropHint')">
+    <div class="main">
       <div class="toolbar">
         <div class="toolbar-left">
-          <button class="button button-primary" :disabled="store.importing" @click="store.importFolder()">
-            {{ t("lib.addFolder") }}
-          </button>
-          <button class="button" :disabled="store.importing" @click="store.importFiles()">
-            {{ t("lib.addFiles") }}
-          </button>
-          <button class="button" :disabled="store.selected.length === 0" @click="store.removeSelected()">
-            {{ t("lib.remove") }}
-          </button>
-          <button class="button" :disabled="store.selected.length === 0" @click="batchOpen = true">
-            {{ t("batch.open") }}
-          </button>
-          <button class="button" :disabled="store.selected.length === 0" @click="renameOpen = true">
-            {{ t("rename.open") }}
-          </button>
-          <button class="button" :disabled="!store.activeId && store.selected.length === 0" @click="convertOpen = true">
-            {{ t("convert.open") }}
-          </button>
-          <button class="button" :disabled="!store.activeId" @click="openMatch">
-            {{ t("match.open") }}
-          </button>
-          <button
-            class="button"
+          <IconButton name="addFolder" primary :title="t('lib.addFolder')" :disabled="store.importing" @click="store.importFolder()" />
+          <IconButton name="addFiles" :title="t('lib.addFiles')" :disabled="store.importing" @click="store.importFiles()" />
+          <IconButton name="remove" :title="t('lib.remove')" :disabled="store.selected.length === 0" @click="store.removeSelected()" />
+          <IconButton name="batch" :title="t('batch.open')" :disabled="store.selected.length === 0" @click="batchOpen = true" />
+          <IconButton name="rename" :title="t('rename.open')" :disabled="store.selected.length === 0" @click="renameOpen = true" />
+          <IconButton name="convert" :title="t('convert.open')" :disabled="!store.activeId && store.selected.length === 0" @click="convertOpen = true" />
+          <IconButton name="match" :title="t('match.open')" :disabled="!store.activeId" @click="openMatch" />
+          <IconButton
+            name="batchMatch"
+            :title="batchMatching ? t('match.batchRunning') : t('match.batch')"
             :disabled="store.selected.length === 0 || batchMatching"
             @click="startBatchMatch"
-          >
-            {{ batchMatching ? t("match.batchRunning") : t("match.batch") }}
-          </button>
-          <button
-            class="button"
+          />
+          <IconButton
+            name="save"
+            :title="t('lib.saveSelected')"
             :disabled="store.selected.length === 0 || store.saving"
             @click="requestSave"
-          >
-            {{ t("lib.saveSelected") }}
-          </button>
-          <button class="button" :disabled="store.total === 0" @click="store.clearLibrary()">
-            {{ t("lib.clear") }}
-          </button>
+          />
+          <IconButton name="clear" :title="t('lib.clear')" :disabled="store.total === 0" @click="store.clearLibrary()" />
+          <IconButton name="columns" :title="t('lib.columns')" @click="columnsOpen = true" />
         </div>
 
         <div class="toolbar-right">
@@ -218,15 +202,21 @@ async function startBatchMatch() {
       </div>
 
       <section v-if="showEmpty" class="empty">
-        <div class="empty-mark">
-          <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M28 10v18.5a5.5 5.5 0 1 1-4-5.3V10l13-2.5V22" />
-            <circle cx="18" cy="34" r="5" />
+        <button
+          id="libraryDropZone"
+          type="button"
+          class="drop-zone"
+          data-file-drop-target
+          :title="t('lib.dropHint')"
+          @click="store.importFolder()"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 3v12m0 0 4-4m-4 4-4-4" />
+            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
           </svg>
-        </div>
-        <h1 class="empty-title">{{ t("empty.title") }}</h1>
+          <span>{{ t("lib.dropHint") }}</span>
+        </button>
         <p class="empty-desc">{{ t("empty.desc") }}</p>
-        <p class="drop-hint">{{ t("lib.dropHint") }}</p>
         <div class="empty-actions">
           <button class="button button-primary" @click="store.importFolder()">
             {{ t("empty.addFolder") }}
@@ -250,7 +240,6 @@ async function startBatchMatch() {
         @select-all="store.selectAllVisible"
         @sort="store.setSort"
         @load-more="store.loadMore"
-        @open-columns="columnsOpen = true"
       />
     </div>
 
@@ -310,6 +299,7 @@ async function startBatchMatch() {
   gap: 10px;
   min-height: 0;
   min-width: 0;
+  position: relative;
 }
 
 .toolbar {
@@ -439,28 +429,6 @@ async function startBatchMatch() {
   border-radius: var(--radius-lg);
 }
 
-.empty-mark {
-  width: 56px;
-  height: 56px;
-  display: grid;
-  place-items: center;
-  border-radius: 16px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  margin-bottom: 14px;
-}
-
-.empty-mark svg {
-  width: 30px;
-  height: 30px;
-}
-
-.empty-title {
-  margin: 0 0 6px;
-  font-size: 17px;
-  font-weight: 600;
-}
-
 .empty-desc {
   margin: 0 0 18px;
   max-width: 420px;
@@ -468,15 +436,42 @@ async function startBatchMatch() {
   font-size: 13px;
 }
 
-.drop-hint {
-  margin: -6px 0 16px;
-  font-size: 12px;
+/* 拖放提示只在空库出现：有文件时不再有半透明的覆盖层挡住表格。 */
+.drop-zone {
+  width: 400px;
+  max-width: 100%;
+  height: 193px;
+  padding: 12px 16px;
+  margin: 0 0 14px;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 3px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
   color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
 }
 
-.main.file-drop-target-active {
-  outline: 2px dashed var(--accent);
-  outline-offset: -4px;
+.drop-zone:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.drop-zone svg {
+  width: 22px;
+  height: 22px;
+}
+
+.drop-zone.file-drop-target-active,
+.drop-zone.file-drop-target-active:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .empty-actions {

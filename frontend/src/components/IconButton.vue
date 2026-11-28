@@ -1,0 +1,93 @@
+<script setup>
+// 工具栏统一用内联 SVG：不引图标库，也不用字体图标，
+// 避免 WebView 里字体缺失变成方块。所有按钮都靠 title 说明用途。
+const props = defineProps({
+  name: { type: String, required: true },
+  title: { type: String, default: "" },
+  disabled: { type: Boolean, default: false },
+  primary: { type: Boolean, default: false },
+  on: { type: Boolean, default: false },
+});
+
+const emit = defineEmits(["click"]);
+
+const ICONS = {
+  addFolder: ["M3 6h6l2 2h10v11H3z", "M12 11v5M9.5 13.5h5"],
+  addFiles: ["M6 3h8l4 4v14H6z", "M14 3v5h5", "M12 12v6M9 15h6"],
+  remove: ["M4 7h16", "M9 7V4h6v3", "M7 7l1 13h8l1-13", "M10 11v6M14 11v6"],
+  batch: ["M4 7h10M18 7h2", "M4 17h2M10 17h10", "M14 4v6M6 14v6"],
+  rename: ["M4 20h4L19 9l-4-4L4 16z", "M14 6l4 4"],
+  convert: ["M4 8h13l-3-3", "M20 16H7l3 3"],
+  match: ["M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12z", "M15 15l5 5"],
+  batchMatch: ["M4 5h6v6H4zM14 5h6v6h-6zM4 14h6v5H4zM14 14h6v5h-6z"],
+  save: ["M5 4h11l3 3v13H5z", "M9 4v6h6V4", "M8 14h8v6H8z"],
+  discard: ["M9 7L4 12l5 5", "M4 12h10a6 6 0 0 1 0 12h-1"],
+  clear: ["M13 4l7 7-8 8-7-7z", "M8 14l-4 6", "M10 7l7 7"],
+  columns: ["M3 5h18v14H3z", "M9 5v14M15 5v14"],
+};
+</script>
+
+<template>
+  <button
+    class="icon-button"
+    :class="{ primary: props.primary, on: props.on }"
+    type="button"
+    :title="props.title"
+    :aria-label="props.title"
+    :disabled="props.disabled"
+    @click="emit('click', $event)"
+  >
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path v-for="(d, i) in ICONS[props.name] || []" :key="i" :d="d" />
+    </svg>
+  </button>
+</template>
+
+<style scoped>
+.icon-button {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.icon-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.icon-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.icon-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.icon-button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
+}
+
+.icon-button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.icon-button svg {
+  width: 17px;
+  height: 17px;
+}
+</style>

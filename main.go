@@ -165,7 +165,8 @@ func main() {
 			logger.Error("读取应用信息失败", "error", err)
 			return
 		}
-		app.Event.Emit("app:ready", info)
+		// RegisterEvent[model.AppInfo] 注册的是值类型，发指针会被 Wails 拒绝。
+		app.Event.Emit("app:ready", *info)
 		logger.Info("窗口就绪", "version", info.Version, "platform", info.Platform)
 	})
 

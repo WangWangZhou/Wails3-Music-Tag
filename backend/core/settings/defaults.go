@@ -7,12 +7,13 @@ package settings
 
 import (
 	"runtime"
+	"strings"
 
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
 )
 
 // CurrentVersion 用于将来的配置迁移。
-const CurrentVersion = 2
+const CurrentVersion = 3
 
 // 平台默认容量：桌面按 100GB，Android 按 2GB。
 // 手机存储有限，把桌面的默认值搬过去会直接把设备写满。
@@ -34,7 +35,7 @@ var ProviderIDs = []string{
 	"kuwo",
 }
 
-// DomesticProviders 是在合规上需要"默认关闭"的源。
+// DomesticProviders 标记国内 Web 接口，供后续合规提示使用。
 var DomesticProviders = map[string]bool{
 	"netease": true,
 	"qq":      true,
@@ -44,12 +45,9 @@ var DomesticProviders = map[string]bool{
 
 // Defaults 返回一份完整的默认设置。
 func Defaults() model.Settings {
-	enabled := make(map[string]bool, len(ProviderIDs))
-	for _, id := range ProviderIDs {
-		// 默认只开前两个：MusicBrainz 提供标签，Cover Art Archive 提供封面。
-		// 其余源按需开启，避免首次联网就同时打九个接口。
-		enabled[id] = id == "musicbrainz" || id == "coverart"
-	}
+	// 默认只开两个国内 Web 接口：QQ 音乐与网易云音乐。
+	// 其余源按需开启，避免首次联网就同时打九个接口。
+	enabled := defaultEnabled()
 
 	limit := desktopHistoryLimit
 	if runtime.GOOS == "android" {
@@ -72,6 +70,7 @@ func Defaults() model.Settings {
 			SearchLimit:    10,
 			Capabilities:   DefaultCapabilities(),
 			LastFMAPIKey:   "",
+			APIKeys:        map[string]string{"lastfm": ""},
 		},
 		Lyrics: model.LyricsSettings{
 			DefaultEncoding: "utf-8",
@@ -95,13 +94,14 @@ func Defaults() model.Settings {
 			RetryCount: 2,
 		},
 		UI: model.UISettings{
-			Locale:         "",
-			Theme:          "system",
-			CompactRows:    false,
-			DefaultSort:    model.SortSetting{Field: "fileName", Desc: false},
-			ColumnOrder:    append([]string(nil), model.ColumnKeys...),
-			VisibleColumns: []string{"fileName", "title", "artist", "album", "format", "duration", "bitrate", "status"},
-			ColumnWidths:   DefaultColumnWidths(),
+			Locale:          "",
+			Theme:           "system",
+			CompactRows:     false,
+			DefaultSort:     model.SortSetting{Field: "fileName", Desc: false},
+			ColumnOrder:     append([]string(nil), model.ColumnKeys...),
+			VisibleColumns:  []string{"fileName", "title", "artist", "album", "format", "duration", "bitrate", "status"},
+			ColumnWidths:    DefaultColumnWidths(),
+			ColumnWidthMode: "auto",
 		},
 		History: model.HistorySettings{
 			LimitBytes:       limit,
@@ -111,7 +111,6 @@ func Defaults() model.Settings {
 		},
 	}
 }
-
 
 // DefaultCapabilities 返回每个源默认激活的能力。
 // 与 provider/default.go 的 Info().Capabilities 保持一致；
@@ -143,36 +142,27 @@ func DefaultColumnWidths() map[string]int {
 	return w
 }
 
-// legacyEnabled 是 v1 配置里"未被用户改过"的启用集合。
-// 只有当旧配置恰好等于这一组时才迁移到新默认；用户自己勾过的选择永远保留。
-var legacyEnabled = map[string]bool{
-	"musicbrainz": true, "coverart": true, "itunes": true, "lrclib": true,
-	"lastfm": false, "netease": false, "qq": false, "kugou": false, "kuwo": false,
+// defaultEnabled 返回当前版本的默认启用集合，供迁移与设置重置共用。
+func defaultEnabled() map[string]bool {
+	out := make(map[string]bool, len(ProviderIDs))
+	for _, id := range ProviderIDs {
+		out[id] = id == "qq" || id == "netease"
+	}
+	return out
 }
 
 // migrate 把旧版本的配置收敛到当前版本的默认值。
+//
+// v3 改变了"默认启用哪些源"这一语义：v1/v2 的启用集合可能是稀疏的
+// （JSONC 里只写了 true 的项，false 靠 Normalize 补默认值）。
+// 靠"集合恰好等于旧默认"判断已不可靠，所以旧版本一律重置为新默认，
+// 并在 Open 里把版本和启用集合一起写回磁盘，避免每次启动又重置一次。
 func migrate(s *model.Settings) {
 	if s.Version >= CurrentVersion {
 		return
 	}
-	if s.Version == 1 && sameEnabled(s.Providers.Enabled, legacyEnabled) {
-		for id := range s.Providers.Enabled {
-			s.Providers.Enabled[id] = id == "musicbrainz" || id == "coverart"
-		}
-	}
+	s.Providers.Enabled = defaultEnabled()
 	s.Version = CurrentVersion
-}
-
-func sameEnabled(a, b map[string]bool) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range b {
-		if a[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 // Normalize 把缺失或越界的值收敛到合法范围。
@@ -230,6 +220,16 @@ func Normalize(s model.Settings) model.Settings {
 			}
 		}
 	}
+	// 旧配置只有 lastfmApiKey；新配置统一从 apiKeys 读，但要保留旧值继续生效。
+	if s.Providers.APIKeys == nil {
+		s.Providers.APIKeys = d.Providers.APIKeys
+	}
+	if v := strings.TrimSpace(s.Providers.LastFMAPIKey); v != "" && strings.TrimSpace(s.Providers.APIKeys["lastfm"]) == "" {
+		s.Providers.APIKeys["lastfm"] = v
+	}
+	if v := s.Providers.APIKeys["lastfm"]; v != "" {
+		s.Providers.LastFMAPIKey = v
+	}
 
 	if s.Lyrics.DefaultEncoding == "" {
 		s.Lyrics.DefaultEncoding = d.Lyrics.DefaultEncoding
@@ -264,8 +264,9 @@ func Normalize(s model.Settings) model.Settings {
 	}
 	// 列顺序只保留已知列并补齐新增列；用户自定义过的顺序不会被打乱。
 	s.UI.ColumnOrder = completeColumns(s.UI.ColumnOrder)
-	if len(s.UI.VisibleColumns) == 0 {
-		s.UI.VisibleColumns = d.UI.VisibleColumns
+	if len(s.UI.VisibleColumns) == 0 || sameVisible(s.UI.VisibleColumns, legacyVisibleColumns) {
+		// 旧默认列里没有 fileName，升级时补上；用户自己隐藏的列不能被强行加回。
+		s.UI.VisibleColumns = append([]string(nil), d.UI.VisibleColumns...)
 	} else {
 		visible := s.UI.VisibleColumns[:0]
 		for _, key := range s.UI.VisibleColumns {
@@ -273,10 +274,13 @@ func Normalize(s model.Settings) model.Settings {
 				visible = append(visible, key)
 			}
 		}
-		s.UI.VisibleColumns = visible
-		if len(s.UI.VisibleColumns) == 0 {
-			s.UI.VisibleColumns = d.UI.VisibleColumns
+		if len(visible) == 0 {
+			visible = append([]string(nil), d.UI.VisibleColumns...)
 		}
+		s.UI.VisibleColumns = visible
+	}
+	if !validColumnWidthMode(s.UI.ColumnWidthMode) {
+		s.UI.ColumnWidthMode = d.UI.ColumnWidthMode
 	}
 	if s.UI.ColumnWidths == nil {
 		s.UI.ColumnWidths = d.UI.ColumnWidths
@@ -322,6 +326,9 @@ func Validate(s model.Settings) error {
 	if s.Providers.SearchLimit < 1 || s.Providers.SearchLimit > 50 {
 		return model.NewError(model.CodeInvalidInput, "providers.searchLimit", "搜索条数需在 1–50 之间")
 	}
+	if !validColumnWidthMode(s.UI.ColumnWidthMode) {
+		return model.NewError(model.CodeInvalidInput, "ui.columnWidthMode", "列宽模式只能是 auto 或 fixed")
+	}
 	return nil
 }
 
@@ -340,6 +347,26 @@ func validTheme(v string) bool {
 		return true
 	}
 	return false
+}
+
+func validColumnWidthMode(v string) bool {
+	return v == "auto" || v == "fixed"
+}
+
+// legacyVisibleColumns 是加 fileName 之前的默认可见列。
+// 只在配置恰好等于这一组时迁移，避免把用户主动隐藏的文件名列又加回来。
+var legacyVisibleColumns = []string{"title", "artist", "album", "format", "duration", "bitrate", "status"}
+
+func sameVisible(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func completeOrder(in []string) []string {

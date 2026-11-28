@@ -41,7 +41,11 @@ type ProvidersSettings struct {
 	// 前端按钮只是这个状态的视图，不做最终裁决。
 	Capabilities map[string]map[string]bool `json:"capabilities"`
 	// LastFMAPIKey 由用户自行申请填入；为空时该源自动跳过。
+	// 保留这个旧键，是为了兼容已经手写过配置的升级用户。
 	LastFMAPIKey string `json:"lastfmApiKey"`
+	// APIKeys 是通用的"源 -> API Key"映射。
+	// 新增需要 Key 的源时只加这里的一项，不必再改设置结构。
+	APIKeys map[string]string `json:"apiKeys"`
 }
 
 // LyricsSettings 是歌词相关默认值。
@@ -89,6 +93,9 @@ type UISettings struct {
 	ColumnOrder    []string       `json:"columnOrder"`
 	VisibleColumns []string       `json:"visibleColumns"`
 	ColumnWidths   map[string]int `json:"columnWidths"`
+	// ColumnWidthMode 取 "auto" 或 "fixed"。
+	// auto 按窗口宽度拉伸列宽，默认铺满；fixed 保留像素宽度，列多时横向滚动。
+	ColumnWidthMode string `json:"columnWidthMode"`
 }
 
 // HistorySettings 是历史快照的容量与内容策略。

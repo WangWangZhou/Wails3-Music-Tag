@@ -8,6 +8,16 @@ const (
 	CapabilityLyrics = "lyrics"
 )
 
+// ProviderConfigField 描述设置弹窗里要填的一项。
+// 标签与提示只给翻译键，界面语言由前端决定，后端不拼多语言文案。
+type ProviderConfigField struct {
+	Key            string `json:"key"`
+	LabelKey       string `json:"labelKey"`
+	PlaceholderKey string `json:"placeholderKey"`
+	Secret         bool   `json:"secret"`
+	Configured     bool   `json:"configured"`
+}
+
 // ProviderInfo 是设置页与候选列表要显示的数据源信息。
 type ProviderInfo struct {
 	ID           string   `json:"id"`
@@ -17,10 +27,17 @@ type ProviderInfo struct {
 	// 真正生效条件 = Enabled && 源声明该能力 && 这里的对应值为 true。
 	ActiveCapabilities map[string]bool `json:"activeCapabilities"`
 	Enabled            bool            `json:"enabled"`
-	Order        int      `json:"order"`
+	Order              int             `json:"order"`
 	// NeedsKey 为真的源必须由用户填写自己的 API Key 才能工作。
 	NeedsKey   bool `json:"needsKey"`
 	KeyPresent bool `json:"keyPresent"`
+	// Configured 表示配置已就绪（目前等价于需要 Key 的源已经填了 Key）。
+	Configured bool `json:"configured"`
+	// Ready 表示这个源当前具备联网检索资格：
+	// 允许联网 && 已勾选 && 配置就绪 && 至少有一项能力激活。
+	Ready bool `json:"ready"`
+	// ConfigFields 供设置弹窗渲染；没有可配置项的源返回空数组。
+	ConfigFields []ProviderConfigField `json:"configFields"`
 	// Note 是合规或使用说明，展示在开关下方。
 	Note string `json:"note,omitempty"`
 }

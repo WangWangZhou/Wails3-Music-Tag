@@ -54,7 +54,8 @@ function num(value, suffix = "") {
 export function cellValue(key, item, t) {
   switch (key) {
     case "fileName":
-      return item.title || item.fileName || "—";
+      // 这一列标的是文件名，就显示磁盘上的名字；标题另有单独的列。
+      return text(item.fileName);
     case "dir":
       return item.dir || "—";
     case "format":

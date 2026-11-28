@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -86,7 +87,12 @@ func (s *MatchService) syncConfig() {
 }
 
 // ListProviders 返回全部在线源的当前状态。
+//
+// 这里必须同步一次设置：前端改完能力开关后只更新 settings，
+// 若列表接口继续读旧 Registry，按钮颜色要等到下次搜索才变，
+// 用户会以为点击没生效。
 func (s *MatchService) ListProviders() ([]model.ProviderInfo, error) {
+	s.syncConfig()
 	return s.engine.Registry().List(), nil
 }
 
@@ -128,6 +134,44 @@ func (s *MatchService) UpdateProviders(enabled []string, order []string) ([]mode
 // ResetProviders 恢复在线源的默认开关与顺序。
 func (s *MatchService) ResetProviders() ([]model.ProviderInfo, error) {
 	if _, err := s.settings.Reset("providers"); err != nil {
+		return nil, err
+	}
+	s.syncConfig()
+	return s.engine.Registry().List(), nil
+}
+
+// SetProviderKey 写入某个源的 API Key，并返回刷新后的源状态。
+//
+// 只处理声明了 NeedsKey 的源；普通源没有可填写的凭据，
+// 误调用应当报错，避免前端拼错 id 后静默写入一条永远用不到的配置。
+func (s *MatchService) SetProviderKey(id, key string) ([]model.ProviderInfo, error) {
+	s.syncConfig()
+	id = strings.TrimSpace(id)
+	key = strings.TrimSpace(key)
+
+	var target *model.ProviderInfo
+	list := s.engine.Registry().List()
+	for i := range list {
+		if list[i].ID == id {
+			target = &list[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, model.NewError(model.CodeInvalidInput, id, "未知的在线源")
+	}
+	if !target.NeedsKey {
+		return nil, model.NewError(model.CodeInvalidInput, id, "该数据源不需要 API Key")
+	}
+
+	providers := map[string]any{
+		"apiKeys": map[string]any{id: key},
+	}
+	// 兼容旧配置：Last.fm 仍同步写回原来的键。
+	if id == "lastfm" {
+		providers["lastfmApiKey"] = key
+	}
+	if _, err := s.settings.Update(map[string]any{"providers": providers}); err != nil {
 		return nil, err
 	}
 	s.syncConfig()

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute, useRouter } from "vue-router";
 import { Events } from "@wailsio/runtime";
 import { AppReady } from "@events";
 
@@ -13,6 +14,8 @@ import { useSettingsStore } from "@/stores/settings";
 import { useToastStore } from "@/stores/toast";
 
 const { t, locale } = useI18n();
+const route = useRoute();
+const router = useRouter();
 const appStore = useAppStore();
 const columns = useColumnsStore();
 const library = useLibraryStore();
@@ -82,22 +85,40 @@ onMounted(async () => {
 <template>
   <div class="shell">
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-text">
-          <span class="brand-name">{{ t("app.name") }}</span>
-          <span class="brand-tagline">{{ t("app.tagline") }}</span>
-        </div>
-        <span class="badge">v{{ info?.version || "0.1.0" }}</span>
-      </div>
-
       <nav class="nav">
-        <RouterLink to="/library" class="nav-item">{{ t("nav.library") }}</RouterLink>
-        <RouterLink to="/match" class="nav-item">
+        <button
+          type="button"
+          class="nav-item"
+          :class="{ active: route.path === '/library' }"
+          @click="router.push('/library')"
+        >
+          {{ t("nav.library") }}
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          :class="{ active: route.path === '/match' }"
+          @click="router.push('/match')"
+        >
           {{ t("nav.match") }}
           <span v-if="match.queueRemaining" class="nav-count">{{ match.queueRemaining }}</span>
-        </RouterLink>
-        <RouterLink to="/history" class="nav-item">{{ t("nav.history") }}</RouterLink>
-        <RouterLink to="/settings" class="nav-item">{{ t("nav.settings") }}</RouterLink>
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          :class="{ active: route.path === '/history' }"
+          @click="router.push('/history')"
+        >
+          {{ t("nav.history") }}
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          :class="{ active: route.path === '/settings' }"
+          @click="router.push('/settings')"
+        >
+          {{ t("nav.settings") }}
+        </button>
       </nav>
 
       <div class="topbar-actions">
@@ -115,7 +136,9 @@ onMounted(async () => {
     </header>
 
     <main class="content">
-      <RouterView />
+      <RouterView v-slot="{ Component }">
+        <component :is="Component" :key="route.fullPath" />
+      </RouterView>
     </main>
 
     <div class="toast-layer" aria-live="polite">
@@ -187,39 +210,12 @@ onMounted(async () => {
   border-bottom: 1px solid var(--border);
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.brand-text {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.25;
-  min-width: 0;
-}
-
-.brand-name {
-  font-weight: 600;
-  font-size: 15px;
-}
-
-.brand-tagline {
-  color: var(--text-3);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .nav {
   display: flex;
   align-items: center;
   gap: 4px;
   flex: 1;
-  margin-left: 10px;
+  margin-left: 0;
 }
 
 .nav-item {
@@ -227,10 +223,13 @@ onMounted(async () => {
   align-items: center;
   gap: 5px;
   padding: 5px 12px;
+  border: 0;
   border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--text-2);
+  font-family: inherit;
   font-size: 13px;
-  text-decoration: none;
+  cursor: pointer;
 }
 
 .nav-item:hover {
@@ -238,7 +237,7 @@ onMounted(async () => {
   color: var(--text);
 }
 
-.nav-item.router-link-active {
+.nav-item.active {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -252,15 +251,6 @@ onMounted(async () => {
   font-size: 10px;
   line-height: 16px;
   text-align: center;
-}
-
-.badge {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: 11px;
-  border: 1px solid var(--border);
 }
 
 .topbar-actions {

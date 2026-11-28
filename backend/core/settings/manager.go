@@ -55,7 +55,25 @@ func Open(path string, logger *slog.Logger) (*Manager, error) {
 		return m, nil
 	}
 
+	needMigration := s.Version < CurrentVersion
 	m.cur = Normalize(s)
+	if needMigration {
+		// 迁移结果必须落盘：只改内存里的版本号，下次启动还会再迁移一次，
+		// 用户这次启动后勾选的源会被无声地重置掉。
+		out, err := patchFile(raw, map[string]any{
+			"version": CurrentVersion,
+			"providers": map[string]any{
+				"enabled": m.cur.Providers.Enabled,
+			},
+		})
+		if err != nil {
+			if logger != nil {
+				logger.Warn("迁移结果写入失败", "error", err)
+			}
+		} else if err := atomicWrite(m.path, out); err != nil && logger != nil {
+			logger.Warn("迁移结果落盘失败", "error", err)
+		}
+	}
 	return m, nil
 }
 

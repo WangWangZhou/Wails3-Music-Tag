@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 
+import ProviderConfigDialog from "@/components/ProviderConfigDialog.vue";
 import { SUPPORTED_LOCALES } from "@/locales";
 import { useMatchStore } from "@/stores/match";
 import { useSettingsStore } from "@/stores/settings";
@@ -10,7 +11,7 @@ const { t, locale } = useI18n();
 const settings = useSettingsStore();
 const match = useMatchStore();
 
-const lastfmInput = ref("");
+const configProvider = ref(null);
 
 const providers = computed(() => match.providers);
 const historyGB = computed(() => Math.round(((settings.value?.history?.limitBytes ?? 0) / 1024 ** 3) * 10) / 10);
@@ -18,7 +19,6 @@ const historyGB = computed(() => Math.round(((settings.value?.history?.limitByte
 onMounted(async () => {
   if (!settings.value) await settings.load();
   await match.loadProviders();
-  lastfmInput.value = settings.value?.providers?.lastfmApiKey ?? "";
 });
 
 async function changeLocale(code) {
@@ -40,8 +40,28 @@ async function setSearchLimit(event) {
   await settings.setSearchLimit(n);
 }
 
-async function toggleCapability(id, cap, on) {
-  await match.toggleCapability(id, cap, on);
+function capOn(p, cap) {
+  // 配置没就绪时按钮一律灰色：能力开关本身不能替代 API Key。
+  return p.configured !== false && p.enabled && p.activeCapabilities?.[cap] === true;
+}
+
+async function toggleCapability(p, cap, on) {
+  if (p.needsKey && p.configured === false) {
+    configProvider.value = p;
+    return;
+  }
+  await match.toggleCapability(p.id, cap, on);
+}
+
+function openProviderConfig(p) {
+  configProvider.value = p;
+}
+
+async function saveProviderConfig(values) {
+  const p = configProvider.value;
+  if (!p) return;
+  const ok = await match.setProviderKey(p.id, values.apiKey ?? "");
+  if (ok) configProvider.value = null;
 }
 
 async function toggleProvider(id, event) {
@@ -60,14 +80,8 @@ async function move(index, delta) {
   await match.saveProviders(enabled, order);
 }
 
-async function saveLastFM() {
-  await settings.setLastFMKey(lastfmInput.value.trim());
-  await match.loadProviders();
-}
-
 async function resetProviders() {
-  const ok = await match.resetProviders();
-  if (ok) lastfmInput.value = settings.value?.providers?.lastfmApiKey ?? "";
+  await match.resetProviders();
 }
 
 async function toggleKeepCover(event) {
@@ -194,17 +208,23 @@ async function toggleKeepMtime(event) {
               :key="cap"
               type="button"
               class="cap"
-              :class="{ on: p.activeCapabilities?.[cap] !== false }"
+              :class="{ on: capOn(p, cap) }"
               :title="t('settings.capabilityHint')"
-              @click="toggleCapability(p.id, cap, p.activeCapabilities?.[cap] === false)"
+              @click="toggleCapability(p, cap, !capOn(p, cap))"
             >
               {{ t(`match.cap.${cap}`) }}
             </button>
           </span>
 
-          <span v-if="p.needsKey" class="key-state" :class="{ ok: p.keyPresent }">
-            {{ p.keyPresent ? t("settings.keyPresent") : t("settings.keyMissing") }}
-          </span>
+          <button
+            v-if="p.needsKey"
+            class="key-state"
+            :class="{ ok: p.configured }"
+            :title="t('settings.providerSettings')"
+            @click="openProviderConfig(p)"
+          >
+            {{ t("settings.keyMissing") }}
+          </button>
 
           <span class="order">
             <button class="mini" :disabled="index === 0" @click="move(index, -1)">↑</button>
@@ -215,13 +235,6 @@ async function toggleKeepMtime(event) {
         </li>
       </ul>
 
-      <div class="row">
-        <span class="label">{{ t("settings.lastfmKey") }}</span>
-        <div class="inline">
-          <input v-model="lastfmInput" class="input" type="text" :placeholder="t('settings.lastfmKeyHint')" />
-          <button class="button" @click="saveLastFM">{{ t("settings.save") }}</button>
-        </div>
-      </div>
       <div class="row">
         <span class="label"></span>
         <button class="button" @click="resetProviders">{{ t("settings.resetProviders") }}</button>
@@ -312,6 +325,13 @@ async function toggleKeepMtime(event) {
     </section>
 
     <p class="end-note">{{ t("settings.end") }}</p>
+
+    <ProviderConfigDialog
+      :open="Boolean(configProvider)"
+      :provider="configProvider"
+      @close="configProvider = null"
+      @save="saveProviderConfig"
+    />
   </div>
 </template>
 
@@ -515,9 +535,27 @@ async function toggleKeepMtime(event) {
   color: var(--ok);
 }
 
+/* 源未勾选时能力标签一律灰显，避免只灰一部分造成视觉不一致。 */
+.provider.off .cap,
+.provider.off .cap.on {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-3);
+}
+
+/* 与开关旁边的“关闭/开”同为纯文字，避免看起来像能力按钮。 */
 .key-state {
-  font-size: 10px;
-  color: var(--warn);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.key-state:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .key-state.ok {

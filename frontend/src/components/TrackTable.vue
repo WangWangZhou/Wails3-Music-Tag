@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { useColumnsStore } from "@/stores/columns";
-import { cellValue } from "@/utils/columns";
+import { COLUMN_BY_KEY, cellValue } from "@/utils/columns";
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
@@ -22,10 +22,15 @@ const emit = defineEmits([
   "sort",
   "load-more",
   "select-all",
-  "open-columns",
 ]);
 const { t } = useI18n();
 const columns = useColumnsStore();
+
+// columns.shown / all 存的是列 key（设置里也按 key 持久化），
+// 表格模板需要的是列定义；在这里统一转换，避免 t(col.label) 拿到 undefined。
+const visibleColumns = computed(() =>
+  columns.shown.map((key) => COLUMN_BY_KEY[key]).filter(Boolean)
+);
 
 // 行高固定是虚拟滚动的前提：只有固定高度才能用 index * ROW 定位，
 // 也才能用容器高度反推可视区行数。
@@ -36,7 +41,13 @@ const scroller = ref(null);
 const headViewport = ref(null);
 const scrollTop = ref(0);
 const viewport = ref(600);
+const tableWidth = ref(0);
 let observer = null;
+
+// 表头与数据行必须用同一份 grid 描述，否则横向滚动一列就会错位。
+// auto 模式按容器宽度拉伸，fixed 模式保留用户设定的像素宽度。
+const gridTemplate = computed(() => columns.gridTemplate(tableWidth.value));
+const gridWidth = computed(() => columns.gridWidth(tableWidth.value));
 
 function onScroll() {
   const el = scroller.value;
@@ -73,7 +84,9 @@ watch(
 
 onMounted(() => {
   observer = new ResizeObserver((entries) => {
-    viewport.value = entries[0].contentRect.height || 600;
+    const rect = entries[0].contentRect;
+    viewport.value = rect.height || 600;
+    tableWidth.value = rect.width || 0;
   });
   if (scroller.value) observer.observe(scroller.value);
 });
@@ -129,7 +142,7 @@ async function stopResize() {
     <div ref="headViewport" class="head-viewport">
       <div
         class="head"
-        :style="{ gridTemplateColumns: columns.template, width: `${columns.totalWidth}px` }"
+        :style="{ gridTemplateColumns: gridTemplate, width: `${gridWidth}px` }"
       >
         <div class="cell cell-check">
           <input
@@ -140,7 +153,7 @@ async function stopResize() {
           />
         </div>
         <div
-          v-for="col in columns.shown"
+          v-for="col in visibleColumns"
           :key="col.key"
           class="cell cell-head"
           :class="`align-${col.align}`"
@@ -160,7 +173,7 @@ async function stopResize() {
     <div ref="scroller" class="body" @scroll.passive="onScroll">
       <div
         class="spacer"
-        :style="{ height: `${items.length * ROW}px`, width: `${columns.totalWidth}px` }"
+        :style="{ height: `${items.length * ROW}px`, width: `${gridWidth}px` }"
       >
         <div
           v-for="row in windowRows"
@@ -173,8 +186,8 @@ async function stopResize() {
           }"
           :style="{
             transform: `translateY(${row.index * ROW}px)`,
-            gridTemplateColumns: columns.template,
-            width: `${columns.totalWidth}px`,
+            gridTemplateColumns: gridTemplate,
+            width: `${gridWidth}px`,
           }"
           @click="emit('activate', row.item.id)"
         >
@@ -186,7 +199,7 @@ async function stopResize() {
             />
           </div>
           <div
-            v-for="col in columns.shown"
+            v-for="col in visibleColumns"
             :key="col.key"
             class="cell"
             :class="[`align-${col.align}`, { mono: col.key !== 'fileName' && col.key !== 'comment' }]"
@@ -200,9 +213,6 @@ async function stopResize() {
       </div>
 
       <div v-if="loadingMore" class="loading-more">{{ t("lib.loadMore") }}…</div>
-      <button class="columns-button" :title="t('lib.columns')" @click="emit('open-columns')">
-        ⚙ {{ t("lib.columns") }}
-      </button>
     </div>
   </div>
 </template>
@@ -393,24 +403,4 @@ async function stopResize() {
   color: var(--text-3);
 }
 
-/* 列设置按钮浮在表格右下角，不占一行高度。 */
-.columns-button {
-  position: sticky;
-  left: calc(100% - 92px);
-  bottom: 6px;
-  z-index: 3;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 11px;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-.columns-button:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-}
 </style>

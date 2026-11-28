@@ -16,6 +16,7 @@ export const useColumnsStore = defineStore("columns", {
     order: [...DEFAULT_ORDER],
     visible: [...DEFAULT_VISIBLE],
     widths: { ...DEFAULT_WIDTHS },
+    widthMode: "auto",
   }),
 
   getters: {
@@ -30,13 +31,40 @@ export const useColumnsStore = defineStore("columns", {
       const w = state.widths[key];
       return Number.isFinite(w) && w >= 40 && w <= 800 ? w : DEFAULT_WIDTHS[key] || 120;
     },
-    template() {
-      const parts = this.shown.map((key) => `${this.width(key)}px`);
-      return `${CHECK_WIDTH}px ${parts.join(" ")}`;
+    // 返回一份布局描述：表头与行必须共用同一份，否则虚拟滚动时列会错位。
+    grid() {
+      return (containerWidth = 0) => {
+        const base = this.shown.map((key) => this.width(key));
+        const baseSum = base.reduce((sum, w) => sum + w, 0);
+        if (this.widthMode === "fixed" || !containerWidth || baseSum === 0) {
+          const parts = base.map((w) => `${w}px`);
+          return {
+            template: `${CHECK_WIDTH}px ${parts.join(" ")}`.trim(),
+            total: CHECK_WIDTH + baseSum,
+          };
+        }
+
+        // auto 模式按当前列宽的比例拉伸到容器宽度；
+        // 存下来的仍是基准像素宽度，切回 fixed 时能回到用户设定的尺寸。
+        const available = Math.max(CHECK_WIDTH, Math.round(containerWidth) - CHECK_WIDTH);
+        const scale = available / baseSum;
+        const scaled = base.map((w) => Math.max(40, Math.round(w * scale)));
+        let total = CHECK_WIDTH + scaled.reduce((sum, w) => sum + w, 0);
+        const target = CHECK_WIDTH + available;
+        if (scaled.length > 0 && total !== target) {
+          const last = scaled.length - 1;
+          scaled[last] = Math.max(40, scaled[last] + (target - total));
+          total = CHECK_WIDTH + scaled.reduce((sum, w) => sum + w, 0);
+        }
+        const parts = scaled.map((w) => `${w}px`);
+        return { template: `${CHECK_WIDTH}px ${parts.join(" ")}`.trim(), total };
+      };
     },
-    // 表头与行必须共用同一个宽度，否则虚拟滚动时列会错位。
-    totalWidth() {
-      return CHECK_WIDTH + this.shown.reduce((sum, key) => sum + this.width(key), 0);
+    gridTemplate() {
+      return (containerWidth = 0) => this.grid(containerWidth).template;
+    },
+    gridWidth() {
+      return (containerWidth = 0) => this.grid(containerWidth).total;
     },
   },
 
@@ -49,6 +77,14 @@ export const useColumnsStore = defineStore("columns", {
       const validVisible = (ui.visibleColumns || []).filter((key) => COLUMN_BY_KEY[key]);
       this.visible = validVisible.length > 0 ? dedupe(validVisible) : [...DEFAULT_VISIBLE];
       this.widths = { ...DEFAULT_WIDTHS, ...(ui.columnWidths || {}) };
+      this.widthMode = ui.columnWidthMode === "fixed" ? "fixed" : "auto";
+    },
+
+    async setWidthMode(mode) {
+      const next = mode === "fixed" ? "fixed" : "auto";
+      this.widthMode = next;
+      const settings = useSettingsStore();
+      return settings.update({ ui: { columnWidthMode: next } });
     },
 
     // 拖拽过程中只改内存：每帧写 settings.jsonc 会让界面掉帧。
@@ -86,12 +122,14 @@ export const useColumnsStore = defineStore("columns", {
       this.order = [...DEFAULT_ORDER];
       this.visible = [...DEFAULT_VISIBLE];
       this.widths = { ...DEFAULT_WIDTHS };
+      this.widthMode = "auto";
       const settings = useSettingsStore();
       return settings.update({
         ui: {
           columnOrder: this.order,
           visibleColumns: this.visible,
           columnWidths: this.widths,
+          columnWidthMode: this.widthMode,
         },
       });
     },

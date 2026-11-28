@@ -52,8 +52,11 @@ func TestOpenWritesTemplateThenReads(t *testing.T) {
 	if got.Providers.TimeoutSeconds != 8 || len(got.Providers.Order) != len(ProviderIDs) {
 		t.Fatalf("读取结果异常: %+v", got.Providers)
 	}
-	if got.Providers.Enabled["netease"] {
-		t.Fatal("国内源应默认关闭")
+	if !got.Providers.Enabled["netease"] || !got.Providers.Enabled["qq"] {
+		t.Fatal("QQ 与网易应默认开启")
+	}
+	if got.Providers.Enabled["kugou"] || got.Providers.Enabled["kuwo"] {
+		t.Fatal("酷狗与酷我应默认关闭")
 	}
 }
 
@@ -246,30 +249,100 @@ func TestNormalizeClampsZeroValues(t *testing.T) {
 	}
 }
 
-// v1 的"用户没改过"的配置要迁移到新默认（只开前两个源）。
-func TestMigrateUntouchedProviders(t *testing.T) {
-	s := Defaults()
-	s.Version = 1
-	got := Normalize(s)
-	if !got.Providers.Enabled["musicbrainz"] || !got.Providers.Enabled["coverart"] {
-		t.Fatal("迁移后应保留前两个源")
+// 新默认只启用 QQ 与网易两个国内 Web 接口。
+func TestDefaultEnabledProviders(t *testing.T) {
+	got := Defaults().Providers.Enabled
+	if !got["qq"] || !got["netease"] {
+		t.Fatalf("QQ 与网易应默认启用: %+v", got)
 	}
-	if got.Providers.Enabled["itunes"] || got.Providers.Enabled["lrclib"] {
-		t.Fatal("迁移后其余源应关闭")
-	}
-	if got.Version != CurrentVersion {
-		t.Fatalf("版本未更新: %d", got.Version)
+	for _, id := range []string{"musicbrainz", "coverart", "itunes", "lrclib", "lastfm", "kugou", "kuwo"} {
+		if got[id] {
+			t.Fatalf("%s 不应默认启用", id)
+		}
 	}
 }
 
-// 用户自己勾过的源不能被迁移覆盖，否则一次升级就把选择清空了。
-func TestMigrateKeepsUserChoice(t *testing.T) {
-	s := Defaults()
-	s.Version = 1
-	s.Providers.Enabled = map[string]bool{"netease": true, "musicbrainz": true}
-	got := Normalize(s)
-	if !got.Providers.Enabled["netease"] {
-		t.Fatal("用户显式开启的源被迁移覆盖")
+// v1/v2 里"用户没改过"的配置要迁移到新默认（QQ + 网易）。
+func TestMigrateUntouchedProviders(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		s := Defaults()
+		s.Version = version
+		s.Providers.Enabled = map[string]bool{
+			"musicbrainz": true, "coverart": true, "itunes": false, "lrclib": false,
+			"lastfm": false, "netease": false, "qq": false, "kugou": false, "kuwo": false,
+		}
+		got := Normalize(s)
+		if !got.Providers.Enabled["qq"] || !got.Providers.Enabled["netease"] {
+			t.Fatalf("v%d 迁移后应启用 QQ 与网易", version)
+		}
+		if got.Providers.Enabled["musicbrainz"] || got.Providers.Enabled["coverart"] {
+			t.Fatalf("v%d 迁移后旧默认源应关闭", version)
+		}
+		if got.Version != CurrentVersion {
+			t.Fatalf("版本未更新: %d", got.Version)
+		}
+	}
+}
+
+// 老版本配置（哪怕启用集合是稀疏的）必须迁移到新默认并落盘，
+// 否则用户看到的仍然是旧的勾选状态。
+func TestOpenMigratesAndPersistsProviderDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.jsonc")
+	raw := `{
+  "version": 1,
+  "providers": {
+    "enabled": {"coverart": true, "kugou": true, "qq": true},
+    "order": ["musicbrainz", "coverart", "itunes", "lrclib", "lastfm", "netease", "qq", "kugou", "kuwo"]
+  }
+}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.Get()
+	if !got.Providers.Enabled["qq"] || !got.Providers.Enabled["netease"] {
+		t.Fatalf("迁移后 QQ 与网易应启用: %+v", got.Providers.Enabled)
+	}
+	if got.Providers.Enabled["coverart"] || got.Providers.Enabled["kugou"] {
+		t.Fatalf("迁移后旧启用项应关闭: %+v", got.Providers.Enabled)
+	}
+
+	// 版本号和完整启用集合都要写回文件，否则下次启动会重复迁移。
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onDisk, err := decode(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onDisk.Version != CurrentVersion {
+		t.Fatalf("磁盘版本号未更新: %d", onDisk.Version)
+	}
+	if len(onDisk.Providers.Enabled) != len(ProviderIDs) {
+		t.Fatalf("磁盘启用集合不完整: %+v", onDisk.Providers.Enabled)
+	}
+	if onDisk.Providers.Enabled["kugou"] {
+		t.Fatal("磁盘上仍保留旧的启用项")
+	}
+
+	// 迁移落盘后，用户再改的开关属于 v3 配置，不能被下一次启动覆盖。
+	if _, err := m.Update(map[string]any{
+		"providers": map[string]any{"enabled": map[string]bool{"qq": true, "kugou": true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m2.Get().Providers.Enabled["kugou"] {
+		t.Fatal("迁移后用户再次勾选的源未被保留")
 	}
 }
 
@@ -314,5 +387,61 @@ func TestColumnLayoutNormalize(t *testing.T) {
 	}
 	if got.UI.ColumnWidths["fileName"] <= 0 {
 		t.Fatal("列宽应补齐默认值")
+	}
+	if got.UI.ColumnWidthMode != "auto" {
+		t.Fatalf("列宽默认应铺满: %q", got.UI.ColumnWidthMode)
+	}
+}
+
+// 老默认列里没有 fileName，升级时要补；用户主动隐藏的列不能被强行加回。
+func TestVisibleColumnsMigration(t *testing.T) {
+	s := Defaults()
+	s.UI.VisibleColumns = []string{"title", "artist", "album", "format", "duration", "bitrate", "status"}
+	got := Normalize(s)
+	if got.UI.VisibleColumns[0] != "fileName" {
+		t.Fatalf("旧默认配置应补上文件名列: %v", got.UI.VisibleColumns)
+	}
+
+	custom := Defaults()
+	custom.UI.VisibleColumns = []string{"title", "artist"}
+	kept := Normalize(custom)
+	if len(kept.UI.VisibleColumns) != 2 || kept.UI.VisibleColumns[0] != "title" {
+		t.Fatalf("用户自定义可见列不应被覆盖: %v", kept.UI.VisibleColumns)
+	}
+}
+
+func TestColumnWidthModeValidate(t *testing.T) {
+	m, _ := tempManager(t)
+	if _, err := m.Update(map[string]any{"ui": map[string]any{"columnWidthMode": "stretch"}}); err == nil {
+		t.Fatal("未知列宽模式应被拒绝")
+	}
+	next, err := m.Update(map[string]any{"ui": map[string]any{"columnWidthMode": "fixed"}})
+	if err != nil || next.UI.ColumnWidthMode != "fixed" {
+		t.Fatalf("固定列宽模式未生效: mode=%q err=%v", next.UI.ColumnWidthMode, err)
+	}
+}
+
+func TestLegacyLastFMKeyMigratesToAPIKeys(t *testing.T) {
+	s := Defaults()
+	s.Providers.LastFMAPIKey = "legacy-key"
+	s.Providers.APIKeys = nil
+	got := Normalize(s)
+	if got.Providers.APIKeys["lastfm"] != "legacy-key" {
+		t.Fatalf("旧 Key 未迁移: %+v", got.Providers.APIKeys)
+	}
+}
+
+func TestUpdateProviderAPIKey(t *testing.T) {
+	m, _ := tempManager(t)
+	next, err := m.Update(map[string]any{
+		"providers": map[string]any{
+			"apiKeys": map[string]any{"lastfm": "abc123"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("更新 Key 失败: %v", err)
+	}
+	if next.Providers.APIKeys["lastfm"] != "abc123" {
+		t.Fatalf("Key 未生效: %+v", next.Providers.APIKeys)
 	}
 }

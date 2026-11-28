@@ -131,13 +131,35 @@ export const useMatchStore = defineStore("match", {
       }
     },
 
-    // toggleCapability 只改设置，随后重新读取源状态刷新按钮颜色。
-    // 后端在搜索时也会读同一份设置，所以前端按钮不可能"看起来关了实际还在用"。
+    // toggleCapability 先本地翻转按钮，再写设置、再用后端结果校正。
+    // 等后端往返完成才变色会让用户以为点击没生效；失败时必须回滚。
     async toggleCapability(id, cap, on) {
       const settings = useSettingsStore();
+      const provider = this.providers.find((p) => p.id === id);
+      const previous = provider?.activeCapabilities?.[cap] !== false;
+      if (provider) {
+        provider.activeCapabilities = { ...provider.activeCapabilities, [cap]: on };
+      }
       const ok = await settings.setProviderCapability(id, cap, on);
-      if (ok) await this.loadProviders();
-      return Boolean(ok);
+      if (!ok) {
+        if (provider) {
+          provider.activeCapabilities = { ...provider.activeCapabilities, [cap]: previous };
+        }
+        return false;
+      }
+      await this.loadProviders();
+      return true;
+    },
+
+    async setProviderKey(id, key) {
+      try {
+        this.providers = await MatchService.SetProviderKey(id, key);
+        this.providersError = "";
+        return true;
+      } catch (err) {
+        this.providersError = describeError(err);
+        return false;
+      }
     },
 
     async resetProviders() {
@@ -151,8 +173,12 @@ export const useMatchStore = defineStore("match", {
       }
     },
 
+    // 只把勾选且配置就绪的源交给后端。后端仍会按能力与条数再做一次裁决，
+    // 前端这一层只是少发一批注定被跳过的 id。
     enabledProviderIds() {
-      return this.providers.filter((p) => p.enabled).map((p) => p.id);
+      return this.providers
+        .filter((p) => p.enabled && p.configured !== false)
+        .map((p) => p.id);
     },
 
     // ---------- 单曲匹配 ----------
@@ -341,7 +367,8 @@ export const useMatchStore = defineStore("match", {
       this.report = emptyReport();
 
       try {
-        const report = await MatchService.StartBatchMatch(ids, this.enabledProviderIds(), 10);
+        // 传 0 让后端用设置里的 searchLimit，避免界面里再存一份上限。
+        const report = await MatchService.StartBatchMatch(ids, this.enabledProviderIds(), 0);
         this.report = report ?? emptyReport();
 
         const lib = useLibraryStore();

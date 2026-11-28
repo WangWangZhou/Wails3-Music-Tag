@@ -1,7 +1,9 @@
 package provider
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/WangWangZhou/Wails3-Music-Tag/backend/model"
 )
@@ -57,5 +59,87 @@ func TestEnabledForIntersectsOnly(t *testing.T) {
 	})
 	if got := r.EnabledFor(model.CapabilityTags, []string{"b"}); len(got) != 0 {
 		t.Fatalf("only 不应绕过能力开关: %v", got)
+	}
+}
+
+// 源勾选、能力激活、Key 填好三者缺一不可。
+func TestKeyConfigIsPartOfCapabilityGate(t *testing.T) {
+	r := NewRegistry()
+	p := newFake("keyed", "需要 Key", model.CapabilityTags)
+	p.info.NeedsKey = true
+	r.Register(p)
+	r.Configure(model.ProvidersSettings{
+		Order:          []string{"keyed"},
+		Enabled:        map[string]bool{"keyed": true},
+		AllowNetwork:   true,
+		SearchLimit:    10,
+		TimeoutSeconds: 5,
+		Concurrency:    1,
+	})
+
+	if got := r.EnabledFor(model.CapabilityTags, nil); len(got) != 0 {
+		t.Fatalf("没填 Key 的源不应参与搜索: %v", got)
+	}
+	if r.List()[0].Configured || r.List()[0].Ready {
+		t.Fatal("没填 Key 的源不应显示为已配置或就绪")
+	}
+	cand := model.MatchCandidate{ID: "keyed:1", ProviderID: "keyed"}
+	if _, err := r.Detail(context.Background(), cand); err == nil {
+		t.Fatal("没填 Key 时不应发起详情请求")
+	}
+
+	r.Configure(model.ProvidersSettings{
+		Order:          []string{"keyed"},
+		Enabled:        map[string]bool{"keyed": true},
+		AllowNetwork:   true,
+		SearchLimit:    10,
+		TimeoutSeconds: 5,
+		Concurrency:    1,
+		APIKeys:        map[string]string{"keyed": "k"},
+	})
+	if got := r.EnabledFor(model.CapabilityTags, nil); len(got) != 1 {
+		t.Fatalf("填了 Key 后应恢复搜索: %v", got)
+	}
+	if !r.List()[0].Ready {
+		t.Fatal("填了 Key 且能力激活后应显示就绪")
+	}
+	if _, err := r.Detail(context.Background(), cand); err != nil {
+		t.Fatalf("填了 Key 后详情请求不应被拦截: %v", err)
+	}
+	fields := r.List()[0].ConfigFields
+	if len(fields) != 1 || fields[0].Key != "apiKey" || !fields[0].Configured {
+		t.Fatalf("配置弹窗字段异常: %+v", fields)
+	}
+}
+
+// 达到条数上限后不再请求后续源，前端的"搜索限制"才真正限制联网次数。
+func TestSearchStopsAfterLimit(t *testing.T) {
+	r := NewRegistry()
+	first := newFake("first", "First", model.CapabilityTags)
+	for i := 1; i <= 3; i += 1 {
+		id := string(rune('0' + i))
+		first.results = append(first.results, Candidate{
+			ProviderID: "first", ReleaseID: id, Title: "t" + id, Duration: time.Second,
+		})
+	}
+	second := newFake("second", "Second", model.CapabilityTags)
+	second.results = []Candidate{{ProviderID: "second", ReleaseID: "1", Title: "t", Duration: time.Second}}
+	r.Register(first)
+	r.Register(second)
+	r.Configure(model.ProvidersSettings{
+		Order:          []string{"first", "second"},
+		Enabled:        map[string]bool{"first": true, "second": true},
+		AllowNetwork:   true,
+		SearchLimit:    2,
+		TimeoutSeconds: 1,
+		Concurrency:    1,
+	})
+
+	got, failures := r.Search(context.Background(), Query{Title: "t"}, model.CapabilityTags, nil, 2)
+	if len(got) != 2 || len(failures) != 0 {
+		t.Fatalf("结果应按上限截断: got=%d failures=%v", len(got), failures)
+	}
+	if second.called != 0 {
+		t.Fatalf("达到上限后不应再请求后续源: called=%d", second.called)
 	}
 }

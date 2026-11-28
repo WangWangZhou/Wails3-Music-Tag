@@ -106,7 +106,14 @@ func (r *Registry) Configure(ps model.ProvidersSettings) {
 	for id, on := range ps.Enabled {
 		r.enabled[id] = on
 	}
-	r.apiKeys["lastfm"] = ps.LastFMAPIKey
+	// 整份替换而不是只补 lastfm：重置设置时必须把用户填过的 Key 也清掉。
+	r.apiKeys = make(map[string]string, len(ps.APIKeys)+1)
+	for id, key := range ps.APIKeys {
+		r.apiKeys[id] = key
+	}
+	if key := strings.TrimSpace(ps.LastFMAPIKey); key != "" {
+		r.apiKeys["lastfm"] = key
+	}
 	r.caps = make(map[string]map[string]bool, len(ps.Capabilities))
 	for id, caps := range ps.Capabilities {
 		r.caps[id] = caps
@@ -150,19 +157,32 @@ func (r *Registry) List() []model.ProviderInfo {
 			continue
 		}
 		info := p.Info()
+		keyPresent := r.keyPresentLocked(info)
 		out = append(out, model.ProviderInfo{
-			ID:           info.ID,
-			Name:         info.Name,
+			ID:                 info.ID,
+			Name:               info.Name,
 			Capabilities:       info.Capabilities,
 			ActiveCapabilities: r.activeCaps(info),
 			Enabled:            r.enabled[id],
-			Order:        idx,
-			NeedsKey:     info.NeedsKey,
-			KeyPresent:   strings.TrimSpace(r.apiKeys[id]) != "",
-			Note:         info.Note,
+			Order:              idx,
+			NeedsKey:           info.NeedsKey,
+			KeyPresent:         keyPresent,
+			Configured:         r.configuredLocked(info),
+			Ready:              r.readyLocked(info),
+			ConfigFields:       r.configFieldsLocked(info, keyPresent),
+			Note:               info.Note,
 		})
 	}
 	return out
+}
+
+// keyPresentLocked 判断需要 Key 的源是否已经填了 Key。
+func (r *Registry) keyPresentLocked(info Info) bool {
+	return !info.NeedsKey || strings.TrimSpace(r.apiKeys[info.ID]) != ""
+}
+
+func (r *Registry) configuredLocked(info Info) bool {
+	return r.keyPresentLocked(info)
 }
 
 // activeCaps 返回某个源对外展示的能力开关状态。
@@ -176,6 +196,34 @@ func (r *Registry) activeCaps(info Info) map[string]bool {
 	return out
 }
 
+// readyLocked 判断一个源当前是否具备联网资格。
+// 注意"能力开关"和"配置是否就绪"分开返回：前端要区分
+// "没勾选/没配置"与"有能力但没激活"，不能只用一个布尔值糊过去。
+func (r *Registry) readyLocked(info Info) bool {
+	if !r.allowNet || !r.enabled[info.ID] || !r.configuredLocked(info) {
+		return false
+	}
+	for _, cap := range info.Capabilities {
+		if r.capabilityEnabledLocked(info.ID, cap) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Registry) configFieldsLocked(info Info, keyPresent bool) []model.ProviderConfigField {
+	if !info.NeedsKey {
+		return []model.ProviderConfigField{}
+	}
+	return []model.ProviderConfigField{{
+		Key:            "apiKey",
+		LabelKey:       "settings.configField.apiKey",
+		PlaceholderKey: "settings.configField.apiKeyHint",
+		Secret:         true,
+		Configured:     keyPresent,
+	}}
+}
+
 // CapabilityEnabled 判断一个源是否启用了指定能力。
 // 未配置过的源按全开处理，这样旧配置文件升级后不会突然全部失效。
 func (r *Registry) CapabilityEnabled(id, cap string) bool {
@@ -186,7 +234,7 @@ func (r *Registry) CapabilityEnabled(id, cap string) bool {
 
 func (r *Registry) capabilityEnabledLocked(id, cap string) bool {
 	p, ok := r.providers[id]
-	if !ok || !r.enabled[id] {
+	if !ok || !r.enabled[id] || !r.configuredLocked(p.Info()) {
 		return false
 	}
 	declared := false
@@ -247,7 +295,7 @@ func (r *Registry) EnabledIDs(only []string) []string {
 		}
 		// 需要 Key 但没填的源直接跳过：请求必然失败，
 		// 让它出现在失败列表里只会让用户以为是网络问题。
-		if p, ok := r.providers[id]; ok && p.Info().NeedsKey && strings.TrimSpace(r.apiKeys[id]) == "" {
+		if !r.configuredLocked(r.providers[id].Info()) {
 			continue
 		}
 		out = append(out, id)
@@ -267,6 +315,10 @@ func (r *Registry) SearchLimit() int {
 
 // Search 按指定能力检索。cap 决定哪些源参与：
 // 用户关掉某个源的"标签"能力后，它就不会再出现在标签候选里。
+//
+// 源按用户设定的优先级逐个请求，一旦候选数达到上限就不再请求后续源。
+// 这是"搜索限制条数未达才用这个接口"的直接实现：若并发打九个源，
+// 计数在结果回来时早就越过上限了，限制条数就只剩截断显示的意义。
 func (r *Registry) Search(ctx context.Context, q Query, cap string, only []string, limit int) ([]model.MatchCandidate, []model.ProviderFailure) {
 	if !r.networkAllowed() {
 		return nil, []model.ProviderFailure{{
@@ -285,54 +337,46 @@ func (r *Registry) Search(ctx context.Context, q Query, cap string, only []strin
 	}
 
 	var (
-		mu       sync.Mutex
-		wg       sync.WaitGroup
 		all      []model.MatchCandidate
 		failures []model.ProviderFailure
 	)
-
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return nil, failures
+		}
+		if len(all) >= limit {
+			break
+		}
 		p, sem, timeout := r.providerOf(id)
-		if p == nil {
+		if p == nil || sem == nil {
 			continue
 		}
-		wg.Add(1)
-		go func(p Provider, sem *Semaphore, timeout time.Duration) {
-			defer wg.Done()
-			info := p.Info()
+		info := p.Info()
 
-			if err := sem.Acquire(ctx); err != nil {
-				return
+		if err := sem.Acquire(ctx); err != nil {
+			return nil, failures
+		}
+		callCtx, cancel := context.WithTimeout(ctx, timeout)
+		cands, err := p.Search(callCtx, q, limit)
+		cancel()
+		sem.Release()
+
+		if err != nil {
+			failures = append(failures, model.ProviderFailure{
+				ProviderID:   info.ID,
+				ProviderName: info.Name,
+				Code:         CodeOf(err),
+				Reason:       ReasonOf(err),
+			})
+			continue
+		}
+		for _, c := range cands {
+			all = append(all, toModelCandidate(info, q, c))
+			if len(all) >= limit {
+				break
 			}
-			defer sem.Release()
-
-			callCtx, cancel := context.WithTimeout(ctx, timeout)
-			defer cancel()
-
-			cands, err := p.Search(callCtx, q, limit)
-			if err != nil {
-				mu.Lock()
-				failures = append(failures, model.ProviderFailure{
-					ProviderID:   info.ID,
-					ProviderName: info.Name,
-					Code:         CodeOf(err),
-					Reason:       ReasonOf(err),
-				})
-				mu.Unlock()
-				return
-			}
-
-			converted := make([]model.MatchCandidate, 0, len(cands))
-			for _, c := range cands {
-				converted = append(converted, toModelCandidate(info, q, c))
-			}
-
-			mu.Lock()
-			all = append(all, converted...)
-			mu.Unlock()
-		}(p, sem, timeout)
+		}
 	}
-	wg.Wait()
 
 	// 取消时不要返回半截结果：上层会把它当成"匹配完成"。
 	if ctx.Err() != nil {
@@ -340,7 +384,11 @@ func (r *Registry) Search(ctx context.Context, q Query, cap string, only []strin
 	}
 
 	sortFailures(failures)
-	return Merge(all), failures
+	merged := Merge(all)
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	return merged, failures
 }
 
 // Detail 取候选详情，走候选所属的源。
@@ -348,9 +396,22 @@ func (r *Registry) Detail(ctx context.Context, c model.MatchCandidate) (*Detail,
 	r.mu.RLock()
 	p, ok := r.providers[c.ProviderID]
 	timeout := r.timeout
+	qualified := ok && r.allowNet && r.enabled[c.ProviderID] && r.configuredLocked(p.Info())
+	active := false
+	if qualified {
+		for _, cap := range p.Info().Capabilities {
+			if r.capabilityEnabledLocked(c.ProviderID, cap) {
+				active = true
+				break
+			}
+		}
+	}
 	r.mu.RUnlock()
 	if !ok {
 		return nil, Fail(KindUnsupported, c.ProviderID, "该数据源未注册", nil)
+	}
+	if !qualified || !active {
+		return nil, Fail(KindUnsupported, c.ProviderID, "该数据源当前未启用或配置未完成", nil)
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
