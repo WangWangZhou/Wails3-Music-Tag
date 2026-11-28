@@ -480,5 +480,7 @@ export default {
     ready: "就绪",
     noLibrary: "尚未载入曲库",
     busy: "处理中",
+    lyricsChars: "歌词 {n} 字",
+    unsaved: "未保存",
   },
 };

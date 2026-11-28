@@ -28,6 +28,15 @@ const progress = computed(() => {
   return Math.min(100, Math.round((tk.done / tk.total) * 100));
 });
 
+// 只显示"当前这首歌"的歌词信息：lyricsFor 对不上说明 store 里存的是别的歌，
+// 这时候把字数显示出来会误导。
+const lyricsInfo = computed(() => {
+  if (!library.lyrics || library.lyricsFor !== library.activeId) return null;
+  const text = library.lyrics.text ?? "";
+  if (!text) return null;
+  return { chars: text.length, staged: Boolean(library.lyrics.staged) };
+});
+
 let unsubscribeReady = null;
 
 onMounted(async () => {
@@ -108,6 +117,12 @@ onMounted(async () => {
         </span>
         <span v-if="library.selected.length" class="sep">/</span>
         <span v-if="library.selected.length">{{ t("lib.selected", { n: library.selected.length }) }}</span>
+
+        <!-- 歌词字数与"待落盘"标记：原来挂在歌词页顶部，随面板一起消失了，
+             挪到这里反而随时可见，不必切到歌词页才知道。 -->
+        <span v-if="lyricsInfo" class="sep">/</span>
+        <span v-if="lyricsInfo">{{ t("footer.lyricsChars", { n: lyricsInfo.chars }) }}</span>
+        <span v-if="lyricsInfo?.staged" class="unsaved">{{ t("footer.unsaved") }}</span>
       </span>
 
       <span class="status-right">
@@ -222,6 +237,12 @@ onMounted(async () => {
 .status-mid {
   flex: 1;
   justify-content: center;
+  /* 多了一项歌词字数后，窄窗口会把中文挤成两行、把状态栏撑高。 */
+  overflow: hidden;
+}
+
+.status-mid > span {
+  white-space: nowrap;
 }
 
 .task {
@@ -282,6 +303,10 @@ onMounted(async () => {
 }
 
 .dirty {
+  color: var(--warn);
+}
+
+.unsaved {
   color: var(--warn);
 }
 

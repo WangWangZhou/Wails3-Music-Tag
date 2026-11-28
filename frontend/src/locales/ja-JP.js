@@ -480,5 +480,7 @@ export default {
     ready: "準備完了",
     noLibrary: "ライブラリは空です",
     busy: "処理中",
+    lyricsChars: "歌詞 {n} 字",
+    unsaved: "未保存",
   },
 };

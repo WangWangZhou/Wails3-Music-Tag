@@ -25,7 +25,6 @@ const ops = reactive({
   stripTime: false,
 });
 
-const lyrics = computed(() => store.lyrics);
 const loading = computed(() => store.lyricsLoading);
 
 // ---------- 自动暂存 ----------
@@ -81,7 +80,6 @@ watch(
 
 onBeforeUnmount(() => flushSave());
 
-const timed = computed(() => /\d+:\d+/.test(text.value));
 const exportEncodings = [
   { value: "utf-8", label: "UTF-8" },
   { value: "utf-8-bom", label: "UTF-8 BOM" },
@@ -149,16 +147,6 @@ function exportFile(encoding) {
 
 <template>
   <div class="lyrics-panel">
-    <div class="status">
-      <span class="badge" :class="timed ? 'ok' : ''">
-        {{ timed ? t("lyrics.timed") : t("lyrics.plain") }}
-      </span>
-      <span v-if="lyrics?.source" class="meta">{{ t("lyrics.source") }}：{{ lyrics.source }}</span>
-      <span v-if="lyrics?.encoding" class="meta">{{ lyrics.encoding }}</span>
-      <span v-if="lyrics?.staged" class="badge warn">{{ t("media.staged") }}</span>
-      <span class="meta">{{ t("lyrics.chars", { n: text.length }) }}</span>
-    </div>
-
     <textarea
       v-model="text"
       class="editor-area"
@@ -220,33 +208,6 @@ function exportFile(encoding) {
   gap: 10px;
   min-height: 0;
   flex: 1;
-}
-
-.status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--text-3);
-  flex-wrap: wrap;
-}
-
-.badge {
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  color: var(--text-3);
-}
-
-.badge.ok {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.badge.warn {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 .editor-area {

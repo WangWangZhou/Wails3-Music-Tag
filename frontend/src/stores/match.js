@@ -405,6 +405,8 @@ export const useMatchStore = defineStore("match", {
         const lib = useLibraryStore();
         await lib.reload();
         await lib.refreshStats();
+        // 落盘后暂存标记要清掉，否则状态栏的"未保存"会一直挂着。
+        if (lib.lyricsFor === this.trackId) await lib.loadLyrics(this.trackId);
         this.notice = { key: "match.saved", params: {} };
         return report;
       } catch (err) {

@@ -480,5 +480,7 @@ export default {
     ready: "Ready",
     noLibrary: "Library is empty",
     busy: "Working",
+    lyricsChars: "Lyrics {n} chars",
+    unsaved: "Unsaved",
   },
 };

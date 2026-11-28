@@ -316,7 +316,7 @@ function percent(score) {
           <button class="button" @click="close">{{ t("match.close") }}</button>
           <button
             class="button"
-            :disabled="!previewFor || store.applying || store.saving"
+            :disabled="!store.activeTrack?.dirty || store.applying || store.saving"
             @click="store.saveNow()"
           >
             {{ store.saving ? t("match.saving") : t("match.applyAndSave") }}
