@@ -96,9 +96,14 @@ Melotag 是一个本地优先的跨平台音乐标签编辑器：不上传音频
 
 ## 安装
 
-从 Releases 下载 `melotag.exe` 直接运行，无需安装。
+Releases 提供两个版本，按需选择：
 
-系统要求：Windows 10 / 11，需要 WebView2 运行时（通常已内置）。
+| 文件 | 说明 |
+| --- | --- |
+| `Melotag-v1.0.0-windows-amd64.zip` | 便携版：解压后直接运行 `melotag.exe`，不写注册表 |
+| `Melotag-v1.0.0-windows-amd64-installer.exe` | 安装版：创建开始菜单与桌面快捷方式，可检测并静默安装 WebView2 运行时，可在「应用和功能」中卸载 |
+
+系统要求：Windows 10 / 11 x64。
 
 首次启动会在 `%AppData%\melotag\` 下创建设置、历史库与日志目录。
 

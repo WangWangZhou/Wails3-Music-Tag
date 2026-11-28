@@ -81,29 +81,69 @@ jobs:
           if (-not (Test-Path "bin/melotag.exe")) { throw "构建产物不存在" }
           Remove-Item wails_windows_amd64.syso -ErrorAction SilentlyContinue
 
+      # project.nsi 会把 WebView2 引导程序打进安装包，这个文件不入库，构建前必须下载。
+      - name: Generate WebView2 bootstrapper
+        working-directory: build/windows/nsis
+        run: wails3 generate webview2bootstrapper -dir .
+
+      # 直接用 makensis，不走 task package：后者的 deps 里有 build 任务，
+      # 会把整个项目按 Wails 流程重编一遍，与上面 go build 的产物重复且版本戳可能不一致。
+      # wails_tools.nsh 里的默认值是 "My Company"/"My Product"，这里用 -D 覆盖成真实信息。
+      - name: Build NSIS installer
+        working-directory: build/windows/nsis
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          makensis `
+            -DINFO_PROJECTNAME=melotag `
+            -DINFO_PRODUCTNAME=Melotag `
+            -DINFO_COMPANYNAME=WangWangZhou `
+            -DINFO_PRODUCTVERSION=$version `
+            -DINFO_COPYRIGHT="(c) 2026, WangWangZhou" `
+            -DARG_WAILS_AMD64_BINARY="${{ github.workspace }}\bin\melotag.exe" `
+            project.nsi
+          if (-not (Test-Path "..\..\..\bin\melotag-amd64-installer.exe")) { throw "安装器未生成" }
+
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path bin/melotag.exe `
             -DestinationPath "dist/Melotag-${{ github.ref_name }}-windows-amd64.zip"
+          Copy-Item bin/melotag-amd64-installer.exe `
+            "dist/Melotag-${{ github.ref_name }}-windows-amd64-installer.exe"
+
+      # 优先用仓库里的版本说明；没有对应文件时给一段兜底，避免 Release 页面空白。
+      - name: Prepare release body
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = "RELEASE_NOTES_$tag.md"
+          if (Test-Path $notes) {
+            Copy-Item $notes release-body.md
+          } else {
+            $lines = @(
+              "## Melotag $tag",
+              "",
+              "Windows x64 两个版本：",
+              "",
+              "- 便携版：解压后直接运行 melotag.exe",
+              "- 安装版：运行安装器，会自动处理 WebView2 运行时并创建快捷方式",
+              "",
+              "> 本地优先：音频文件不会离开本机，联网只发送检索用的文本信息。"
+            )
+            Set-Content -LiteralPath release-body.md -Value ($lines -join "`n") -Encoding utf8
+          }
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           name: Melotag ${{ github.ref_name }}
-          files: dist/*.zip
-          generate_release_notes: true
-          body: |
-            ## Melotag ${{ github.ref_name }}
-
-            Windows x64 便携版，解压后直接运行 `melotag.exe`。
-            首次运行需要 WebView2 运行时（Windows 10/11 通常已内置）。
-
-            ### 下载
-
-            - `Melotag-${{ github.ref_name }}-windows-amd64.zip`
-
-            > 本地优先：音频文件不会离开本机，联网只发送检索用的文本信息。
+          # body 与 generate_release_notes 互斥，同时给时前者优先，
+          # 所以这里统一从文件读，不再用自动生成的说明。
+          body_path: release-body.md
+          files: |
+            dist/*.zip
+            dist/*-installer.exe
           draft: false
           prerelease: false
