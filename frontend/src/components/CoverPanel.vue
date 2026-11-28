@@ -11,6 +11,9 @@ import { describeError } from "@/utils/error";
 
 defineProps({
   disabled: { type: Boolean, default: false },
+  // 嵌进标签页时只要方框：尺寸/类型/提示语在「封面」独立页已经有一份，
+  // 窄栏里再重复一遍会把表单挤下去。
+  compact: { type: Boolean, default: false },
 });
 
 const { t } = useI18n();
@@ -161,7 +164,7 @@ function coverTypeName(value) {
 </script>
 
 <template>
-  <div class="cover-panel">
+  <div class="cover-panel" :class="{ compact }">
     <button
       type="button"
       class="frame"
@@ -184,14 +187,14 @@ function coverTypeName(value) {
       <span v-else-if="cover?.staged" class="badge staged">{{ t("media.staged") }}</span>
     </button>
 
-    <div class="meta">
+    <div v-if="!compact" class="meta">
       <span v-if="cover">{{ cover.width }}×{{ cover.height }}</span>
       <span v-if="cover">{{ cover.mime }}</span>
       <span v-if="cover" class="type">{{ typeLabel }}</span>
       <span class="mono">{{ sizeText }}</span>
     </div>
 
-    <p class="hint">
+    <p v-if="!compact" class="hint">
       {{ cover?.staged ? t("media.stagedHint") : t("media.coverHint") }}
     </p>
 
@@ -286,6 +289,26 @@ function coverTypeName(value) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* 标签页里的紧凑形态：只出一个方框，宽度约编辑栏的四成。
+   不设 max-width 时 1:1 会把整列撑成正方形，把下面的字段全推走。 */
+.cover-panel.compact {
+  align-items: flex-start;
+}
+
+.cover-panel.compact .frame {
+  width: 140px;
+  max-width: 100%;
+}
+
+.cover-panel.compact .placeholder {
+  gap: 6px;
+}
+
+.cover-panel.compact .placeholder svg {
+  width: 28px;
+  height: 28px;
 }
 
 .frame {

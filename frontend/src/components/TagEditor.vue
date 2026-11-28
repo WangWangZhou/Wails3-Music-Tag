@@ -57,8 +57,8 @@ watch(
   }
 );
 
-// 切到封面/歌词页才加载：这两项都要读一次文件，不应随选中立即发生。
-// 标签页也要歌词——那里的框是只读预览，没有内容就只是个空壳。
+// 切页或换歌后补齐缺的媒体。标签页现在同时显示歌词预览与封面方框，
+// 两者都缺就不能只挑一个读；已加载过的直接复用，不重复读盘。
 watch(tab, () => {
   const id = props.detail?.track?.id;
   if (!id) return;
@@ -66,8 +66,8 @@ watch(tab, () => {
 });
 
 function ensureMedia(id) {
-  if (tab.value === "cover" && !store.cover) store.loadCover(id);
-  if (tab.value !== "cover" && !store.lyrics) store.loadLyrics(id);
+  if (!store.cover) store.loadCover(id);
+  if (!store.lyrics) store.loadLyrics(id);
 }
 
 const track = computed(() => props.detail?.track ?? null);
@@ -329,6 +329,13 @@ function formatSize(bytes) {
             </button>
           </div>
         </div>
+      </div>
+
+      <!-- 封面：与歌词预览同样只放一个入口，右键出完整菜单。
+           能力要单看 coverWritable——MP4 能改标签却写不了封面。 -->
+      <div class="field">
+        <span class="label">{{ t("lib.cover") }}</span>
+        <CoverPanel compact :disabled="!caps.writable || !caps.coverWritable" />
       </div>
 
       <section class="info">

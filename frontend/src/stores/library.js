@@ -69,10 +69,14 @@ export const useLibraryStore = defineStore("library", {
     notice: null,
 
     // 封面与歌词按需加载：列表不携带，只有展开编辑面板时才拉取。
+    // Token 用来丢弃过期响应：标签页选中即读，连续上下键会并发多次请求，
+    // 先发后到的结果会把当前这首歌的封面/歌词盖成上一首的。
     cover: null,
     coverLoading: false,
+    coverToken: 0,
     lyrics: null,
     lyricsLoading: false,
+    lyricsToken: 0,
   }),
 
   getters: {
@@ -695,14 +699,18 @@ export const useLibraryStore = defineStore("library", {
 
     async loadCover(id = this.activeId) {
       if (!id) return;
+      const token = ++this.coverToken;
       this.coverLoading = true;
       try {
-        this.cover = await MediaService.GetCover(id);
+        const data = await MediaService.GetCover(id);
+        if (token !== this.coverToken) return;
+        this.cover = data;
       } catch {
         // 没有封面是常态，不该在界面上报错。
+        if (token !== this.coverToken) return;
         this.cover = null;
       } finally {
-        this.coverLoading = false;
+        if (token === this.coverToken) this.coverLoading = false;
       }
     },
 
@@ -787,13 +795,17 @@ export const useLibraryStore = defineStore("library", {
 
     async loadLyrics(id = this.activeId) {
       if (!id) return;
+      const token = ++this.lyricsToken;
       this.lyricsLoading = true;
       try {
-        this.lyrics = await MediaService.GetLyrics(id);
+        const data = await MediaService.GetLyrics(id);
+        if (token !== this.lyricsToken) return;
+        this.lyrics = data;
       } catch {
+        if (token !== this.lyricsToken) return;
         this.lyrics = { text: "", timed: false, source: "" };
       } finally {
-        this.lyricsLoading = false;
+        if (token === this.lyricsToken) this.lyricsLoading = false;
       }
     },
 
