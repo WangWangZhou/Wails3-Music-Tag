@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { MATCH_FIELDS, useMatchStore } from "@/stores/match";
@@ -47,10 +47,26 @@ const coverPreview = computed(() => {
   return `data:${cover.mime || "image/jpeg"};base64,${cover.base64}`;
 });
 
-const lyricsPreview = computed(() => {
-  const text = preview.value?.lyrics?.text || "";
-  return text.split("\n").slice(0, 12).join("\n");
-});
+// 歌词模式：左侧只做浏览，右侧看全文再决定加不加入。
+// 默认选中第一条，搜完右侧就有内容，不必先点一下才知道能看什么。
+const pickedLyricsId = ref("");
+const pickedLyrics = computed(
+  () => store.mediaItems.find((item) => item.candidateId === pickedLyricsId.value) || null
+);
+
+watch(
+  () => store.mediaItems,
+  (items) => {
+    // 重新搜索会换一批 id，旧选中项失效时回落到第一条。
+    if (!items.some((item) => item.candidateId === pickedLyricsId.value)) {
+      pickedLyricsId.value = items[0]?.candidateId || "";
+    }
+  }
+);
+
+// 整篇交给预览列滚动。原来只取前 12 行，后半段歌词用户根本看不到，
+// 判断这条候选对不对就只能靠前几句，等于盲选。
+const lyricsPreview = computed(() => preview.value?.lyrics?.text || "");
 
 watch(
   () => [props.open, props.trackId, props.mode],
@@ -137,26 +153,52 @@ function percent(score) {
           </div>
         </template>
 
-        <!-- 歌词模式：点一条即加入歌词 -->
+        <!-- 歌词模式：左列表浏览，右侧看全文再决定是否加入 -->
         <template v-else-if="store.mode === 'lyrics'">
-          <p v-if="store.searching" class="empty-row">{{ t("match.searching") }}</p>
-          <p v-else-if="!store.mediaItems.length" class="empty-row">{{ t("match.noCandidate") }}</p>
-          <ul v-else class="lyrics-picks">
-            <li v-for="item in store.mediaItems" :key="item.candidateId">
-              <button type="button" class="lyrics-pick" @click="store.applyMedia(item.candidateId)">
-                <div class="cand-head">
-                  <span class="cand-title">{{ item.title || item.providerName }}</span>
-                  <span class="score" :class="scoreClass(item.score)">{{ percent(item.score) }}</span>
-                </div>
-                <div class="cand-meta">
-                  <span>{{ item.providerName }}</span>
-                  <span v-if="item.timed" class="tag tag-lyrics">{{ t("lyrics.timed") }}</span>
-                </div>
-                <pre class="lyrics-text small">{{ item.preview }}</pre>
-                <span class="add-text">{{ t("match.addLyrics") }}</span>
-              </button>
-            </li>
-          </ul>
+          <p v-if="store.searching" class="empty-row full-row">{{ t("match.searching") }}</p>
+          <p v-else-if="!store.mediaItems.length" class="empty-row full-row">
+            {{ t("match.noCandidate") }}
+          </p>
+          <template v-else>
+            <ul class="candidates">
+              <li v-for="item in store.mediaItems" :key="item.candidateId">
+                <button
+                  type="button"
+                  class="candidate lyrics-item"
+                  :class="{ on: pickedLyricsId === item.candidateId }"
+                  @click="pickedLyricsId = item.candidateId"
+                >
+                  <div class="cand-head">
+                    <span class="cand-title">{{ item.title || item.providerName }}</span>
+                    <span class="score" :class="scoreClass(item.score)">{{ percent(item.score) }}</span>
+                  </div>
+                  <div class="cand-meta">
+                    <span>{{ item.providerName }}</span>
+                    <span v-if="item.timed" class="tag tag-lyrics">{{ t("lyrics.timed") }}</span>
+                  </div>
+                  <pre class="lyrics-text small">{{ item.preview }}</pre>
+                </button>
+              </li>
+            </ul>
+
+            <div class="lyrics-detail">
+              <div class="lyrics-head">
+                <span class="lyrics-name">
+                  {{ pickedLyrics?.title || pickedLyrics?.providerName }}
+                </span>
+                <span v-if="pickedLyrics?.timed" class="tag tag-lyrics">{{ t("lyrics.timed") }}</span>
+                <button
+                  type="button"
+                  class="button button-primary add-lyrics"
+                  :disabled="store.applying"
+                  @click="store.applyMedia(pickedLyricsId)"
+                >
+                  {{ t("match.addLyrics") }}
+                </button>
+              </div>
+              <pre class="lyrics-text full">{{ pickedLyrics?.text || pickedLyrics?.preview }}</pre>
+            </div>
+          </template>
         </template>
 
         <!-- 标签模式：候选列表 + 逐字段/封面/歌词加入 -->
@@ -325,16 +367,12 @@ function percent(score) {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
-/* ---------- 图片网格 / 歌词候选 ---------- */
-/* body 是两列网格，媒体结果要跨满整行。 */
-.cover-grid,
-.lyrics-picks {
+/* ---------- 图片网格 ---------- */
+/* body 是两列网格，图片网格要跨满整行；歌词模式则是标准两栏。 */
+.cover-grid {
   grid-column: 1 / -1;
   min-height: 0;
   overflow: auto;
-}
-
-.cover-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   gap: 10px;
@@ -364,37 +402,63 @@ function percent(score) {
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
-.lyrics-picks {
-  list-style: none;
-  margin: 0;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* ---------- 歌词：左列表 + 右全文 ---------- */
+/* 空态在两栏网格里要跨满，否则只占左列一半。 */
+.empty-row.full-row {
+  grid-column: 1 / -1;
 }
 
-.lyrics-pick {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* 列表项本身是 button，样式沿用 .candidate，这里只补回被 button 默认样式改掉的部分。 */
+.lyrics-item {
+  display: block;
   width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
   text-align: left;
-  cursor: pointer;
+  font: inherit;
+  color: var(--text);
 }
 
-.lyrics-pick:hover {
-  border-color: var(--accent);
+/* 左侧只留两三行做识别，全文去右侧看。
+   带 .small 是为了压过下面 .lyrics-text.small 的 76px。 */
+.lyrics-item .lyrics-text.small {
+  max-height: 52px;
+  margin-top: 6px;
 }
 
-.add-text {
-  align-self: flex-end;
-  color: var(--accent);
+.lyrics-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lyrics-detail .lyrics-head {
+  flex: none;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.lyrics-name {
   font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-lyrics {
+  margin-left: auto;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+/* 真正的长窗口：吃掉右列剩余高度，全文在这里滚动。 */
+.lyrics-text.full {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+  padding: 10px 12px;
+  line-height: 1.7;
 }
 
 .lyrics-text.small {
@@ -625,9 +689,18 @@ function percent(score) {
 }
 
 .preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding: 12px 14px;
   overflow: auto;
   min-width: 0;
+}
+
+/* 封面、diff 表、提示都按自身内容高度走，不参与剩余空间分配。
+   只有歌词块吃剩下的高度，否则它永远只能按内容撑开那 150px。 */
+.preview > :not(.lyrics-box) {
+  flex: none;
 }
 
 .preview-hint {
@@ -699,6 +772,25 @@ function percent(score) {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  /* 吃掉预览列剩下的高度。basis 用 0 而不是 auto：auto 会先按歌词全文
+     撑开、把预览列顶出滚动条，0 才是"从剩余空间里分配"。
+     180px 是下限，保证 diff 表很长时仍有一屏可读，再往下整体滚动。 */
+  flex: 1 1 0;
+  min-height: 180px;
+}
+
+.lyrics-box .lyrics-head {
+  flex: none;
+}
+
+.lyrics-box .lyrics-text {
+  flex: 1;
+  min-height: 0;
+  /* 覆盖下面的 150px：这个块的高度由父级决定，不再写死。 */
+  max-height: none;
+  overflow: auto;
 }
 
 .lyrics-head {

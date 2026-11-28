@@ -139,9 +139,12 @@ type MediaCandidate struct {
 	// Timed 只对歌词有意义：逐行时间轴能否跟随播放。
 	Timed   bool   `json:"timed,omitempty"`
 	Preview string `json:"preview,omitempty"`
-	MIME    string `json:"mime,omitempty"`
-	Size    int    `json:"size,omitempty"`
-	Base64  string `json:"base64,omitempty"`
+	// Text 是完整歌词。Preview 是它的前 120 字摘要，列表靠摘要快速识别；
+	// 详情窗要能滚动看全文，光有摘要不够，而这里的数据本来就已经取到了。
+	Text   string `json:"text,omitempty"`
+	MIME   string `json:"mime,omitempty"`
+	Size   int    `json:"size,omitempty"`
+	Base64 string `json:"base64,omitempty"`
 }
 
 // ApplyResult 是一次"应用候选"的结果。

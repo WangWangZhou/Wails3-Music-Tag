@@ -446,8 +446,12 @@ export const useMatchStore = defineStore("match", {
       const kind = this.mediaKind;
       const res = await this.applyPart(kind, candidateId);
       if (res) {
-        this.mediaKind = "";
-        this.mediaItems = [];
+        // 封面点图即定，清掉列表免得以为自己还能再选；
+        // 歌词常在几条之间来回对比，清空会逼用户重搜一遍，所以保留。
+        if (kind === "cover") {
+          this.mediaKind = "";
+          this.mediaItems = [];
+        }
       }
       return res;
     },

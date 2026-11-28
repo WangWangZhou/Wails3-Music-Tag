@@ -92,6 +92,8 @@ func (e *Engine) MediaCandidates(ctx context.Context, store *library.Store, trac
 			if detail.Lyrics != nil && kind == MediaLyrics {
 				item.Timed = detail.Lyrics.Timed
 				item.Preview = previewOf(detail.Lyrics.Text)
+				// 全文一起带上：详情窗要能滚动看完，只给摘要等于让用户盲选。
+				item.Text = detail.Lyrics.Text
 			}
 			out[i] = item
 		}(i, c)
