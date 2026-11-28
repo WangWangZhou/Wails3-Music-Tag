@@ -6,6 +6,7 @@ import CoverPanel from "@/components/CoverPanel.vue";
 import IconButton from "@/components/IconButton.vue";
 import LyricsPanel from "@/components/LyricsPanel.vue";
 import SplitImport from "@/components/SplitImport.vue";
+import appIcon from "@/assets/app-icon.png";
 import { useLibraryStore } from "@/stores/library";
 
 const props = defineProps({
@@ -254,12 +255,7 @@ function formatSize(bytes) {
         <p class="muted">{{ t("footer.busy") }}…</p>
       </template>
       <template v-else>
-        <div class="placeholder-mark">
-          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-            <path d="M19 6v12.5a3.5 3.5 0 1 1-3-3.4V6l8-1.6V15" />
-            <circle cx="12" cy="21" r="3.4" />
-          </svg>
-        </div>
+        <img class="placeholder-mark" :src="appIcon" alt="" />
         <p>{{ t("lib.editorEmpty") }}</p>
       </template>
     </div>
@@ -562,16 +558,8 @@ function formatSize(bytes) {
 .placeholder-mark {
   width: 44px;
   height: 44px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.placeholder-mark svg {
-  width: 24px;
-  height: 24px;
+  border-radius: 12px;
+  /* 图标自带渐变底与圆角，不再叠 accent-soft。 */
 }
 
 .form {
