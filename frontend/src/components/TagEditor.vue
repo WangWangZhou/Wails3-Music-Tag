@@ -226,14 +226,17 @@ function formatSize(bytes) {
         </div>
       </div>
       <div v-if="track" class="head-actions">
+        <!-- 显式 icon：这两个按钮在 372px 宽的头部，不参与工具栏的密度切换。 -->
         <IconButton
           name="discard"
+          mode="icon"
           :title="t('lib.discard')"
           :disabled="!dirty || saving"
           @click="emit('discard')"
         />
         <IconButton
           name="save"
+          mode="icon"
           primary
           :title="caps.writable ? (saving ? t('lib.saving') : t('lib.save')) : t('lib.readonly')"
           :disabled="!dirty || saving || !caps.writable"

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import BatchEditDialog from "@/components/BatchEditDialog.vue";
@@ -32,6 +32,14 @@ const router = useRouter();
 
 const keywordInput = ref("");
 const searchOpen = ref(false);
+
+// ---------- 工具栏按钮密度 ----------
+// 用 provide 而不是给每个 IconButton 传 :mode：这里十六个按钮，
+// 逐个加参数只会让模板更吵，而且漏一个就变成两种形态混排。
+provide(
+  "toolbarMode",
+  computed(() => settings.ui?.toolbarMode || "iconText")
+);
 
 // ---------- 编辑卡片停靠 ----------
 // 侧别存在 settings.ui.editorSide 里，与列宽同一个理由：布局要跟配置走。
@@ -392,7 +400,13 @@ async function confirmAction() {
               :disabled="store.selected.length === 0 || store.saving"
               @click="requestSave"
             />
-            <IconButton name="remove" :title="t('lib.remove')" :disabled="store.selected.length === 0" @click="store.removeSelected()" />
+            <IconButton
+              name="remove"
+              :title="t('lib.remove')"
+              :label="t('lib.removeShort')"
+              :disabled="store.selected.length === 0"
+              @click="store.removeSelected()"
+            />
             <IconButton name="clear" :title="t('lib.clear')" :disabled="store.total === 0" @click="store.clearLibrary()" />
           </div>
 
@@ -664,6 +678,9 @@ async function confirmAction() {
 .group {
   display: flex;
   align-items: center;
+  /* 文字模式下单组也有六七个按钮，窄窗口先让组内断行，
+     否则整组会撑破 .toolbar-left 横向溢出。 */
+  flex-wrap: wrap;
   gap: 6px;
 }
 

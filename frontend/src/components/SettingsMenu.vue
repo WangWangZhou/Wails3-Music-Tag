@@ -90,7 +90,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="menu-wrap">
-    <IconButton ref="trigger" name="settings" :title="t('menu.open')" :on="open" @click="toggle" />
+    <IconButton
+      ref="trigger"
+      name="settings"
+      mode="icon"
+      :title="t('menu.open')"
+      :on="open"
+      @click="toggle"
+    />
     <Teleport to="body">
       <div
         v-if="open"

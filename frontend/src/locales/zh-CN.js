@@ -23,6 +23,8 @@ export default {
     renameStop: "结束重命名",
     clear: "清空列表",
     remove: "只移出列表，不删除文件",
+    // 工具栏按钮上的短标签：完整说明留在 title 里，文字模式放不下那一整句。
+    removeShort: "移出列表",
     search: "搜索文件名、标题、艺术家、专辑",
     searchPanelHint: "命中 {n} 条 · Esc 关闭",
     searchClear: "清除关键词",
@@ -247,7 +249,7 @@ export default {
     comment: "备注",
   },
   match: {
-    open: "在线匹配",
+    open: "全部查找",
     batch: "批量匹配",
     batchRunning: "收集候选…",
     title: "在线匹配",
@@ -335,6 +337,13 @@ export default {
     sub: "改动即时生效并写回 settings.jsonc（注释与排版都会保留）。",
     appearance: "外观",
     theme: "主题",
+    toolbarMode: "工具栏按钮",
+    toolbarNote: "仅图标最紧凑；图标 + 文字会占更宽，窄窗口自动折行。",
+    toolbar: {
+      icon: "仅图标",
+      iconText: "图标 + 文字",
+      text: "仅文字",
+    },
     providers: "在线数据源",
     allowNetwork: "允许联网检索",
     searchLimit: "网络搜索条数",

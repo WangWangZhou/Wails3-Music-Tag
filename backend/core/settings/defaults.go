@@ -107,6 +107,8 @@ func Defaults() model.Settings {
 			ColumnWidths:    DefaultColumnWidths(),
 			ColumnWidthMode: "auto",
 			EditorSide:      "right",
+			// 默认带文字：纯图标工具栏不悬停就不知道每个按钮做什么。
+			ToolbarMode: "iconText",
 		},
 		History: model.HistorySettings{
 			LimitBytes:       limit,
@@ -337,6 +339,10 @@ func Normalize(s model.Settings) model.Settings {
 	if s.UI.EditorSide != "left" && s.UI.EditorSide != "right" {
 		s.UI.EditorSide = d.UI.EditorSide
 	}
+	// 同理：手改配置写错时回落到默认，不为一个外观字段让整份设置读取失败。
+	if !validToolbarMode(s.UI.ToolbarMode) {
+		s.UI.ToolbarMode = d.UI.ToolbarMode
+	}
 	if s.UI.ColumnWidths == nil {
 		s.UI.ColumnWidths = d.UI.ColumnWidths
 	} else {
@@ -388,6 +394,9 @@ func Validate(s model.Settings) error {
 	if s.UI.EditorSide != "" && s.UI.EditorSide != "left" && s.UI.EditorSide != "right" {
 		return model.NewError(model.CodeInvalidInput, "ui.editorSide", "编辑卡片只能停靠在 left 或 right")
 	}
+	if s.UI.ToolbarMode != "" && !validToolbarMode(s.UI.ToolbarMode) {
+		return model.NewError(model.CodeInvalidInput, "ui.toolbarMode", "工具栏模式只能是 icon、iconText 或 text")
+	}
 	return nil
 }
 
@@ -410,6 +419,16 @@ func validTheme(v string) bool {
 
 func validColumnWidthMode(v string) bool {
 	return v == "auto" || v == "fixed"
+}
+
+// validToolbarMode 覆盖三种按钮密度。空串在这里为 false，
+// Normalize 会把它当成"旧配置缺字段"补成默认值。
+func validToolbarMode(v string) bool {
+	switch v {
+	case "icon", "iconText", "text":
+		return true
+	}
+	return false
 }
 
 // legacyVisibleColumns 是加 fileName 之前的默认可见列。

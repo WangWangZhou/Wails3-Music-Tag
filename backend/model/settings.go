@@ -122,6 +122,10 @@ type UISettings struct {
 	// 放在设置里而不是 localStorage：布局偏好要跟配置一起走，
 	// 与列宽同一个理由。
 	EditorSide string `json:"editorSide"`
+	// ToolbarMode 是工具栏按钮的呈现方式：
+	// icon（仅图标）、iconText（图标 + 文字）、text（仅文字）。
+	// 默认 iconText —— 纯图标的工具栏不悬停就看不出每个按钮做什么。
+	ToolbarMode string `json:"toolbarMode"`
 }
 
 // HistorySettings 是历史快照的容量与内容策略。

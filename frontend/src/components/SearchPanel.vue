@@ -114,6 +114,7 @@ onBeforeUnmount(() => {
     <IconButton
       ref="trigger"
       name="search"
+      mode="icon"
       :title="t('lib.search')"
       :on="open || filtering"
       @click="toggle"

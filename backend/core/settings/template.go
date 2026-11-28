@@ -130,7 +130,9 @@ const defaultTemplate = `// Melotag 设置文件（JSONC：允许注释与尾逗
     // auto 按窗口铺满；fixed 保持下方 columnWidths 的像素宽度，列多时横向滚动
     "columnWidthMode": "auto",
     // 标签编辑卡片停靠的一侧：right（默认）或 left，也可以直接把卡片拖过去
-    "editorSide": "right"
+    "editorSide": "right",
+    // 工具栏按钮的呈现：icon（仅图标）、iconText（图标+文字，默认）、text（仅文字）
+    "toolbarMode": "iconText"
   },
 
   // 历史快照：容量按"数据库 + 封面文件"合计计算

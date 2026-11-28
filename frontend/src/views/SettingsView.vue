@@ -15,6 +15,8 @@ const match = useMatchStore();
 
 const configProvider = ref(null);
 
+const TOOLBAR_MODES = ["icon", "iconText", "text"];
+
 const providers = computed(() => match.providers);
 const historyGB = computed(() => Math.round(((settings.value?.history?.limitBytes ?? 0) / 1024 ** 3) * 10) / 10);
 
@@ -30,6 +32,10 @@ async function changeLocale(code) {
 
 async function changeTheme(mode) {
   await settings.setTheme(mode);
+}
+
+async function changeToolbarMode(mode) {
+  await settings.update({ ui: { toolbarMode: mode } });
 }
 
 async function toggleNetwork(event) {
@@ -168,6 +174,21 @@ async function toggleKeepMtime(event) {
           </button>
         </div>
       </div>
+      <div class="row">
+        <span class="label">{{ t("settings.toolbarMode") }}</span>
+        <div class="segmented">
+          <button
+            v-for="mode in TOOLBAR_MODES"
+            :key="mode"
+            class="seg"
+            :class="{ on: settings.ui?.toolbarMode === mode }"
+            @click="changeToolbarMode(mode)"
+          >
+            {{ t(`settings.toolbar.${mode}`) }}
+          </button>
+        </div>
+      </div>
+      <p class="note">{{ t("settings.toolbarNote") }}</p>
     </section>
 
     <section class="card">
