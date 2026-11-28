@@ -74,7 +74,8 @@ const batchMatching = ref(false);
 // ---------- 右键菜单 ----------
 const menu = ref({ open: false, x: 0, y: 0, id: "" });
 // 右键作用的对象：点在多选内的行上就作用于整个选区，
-// 点在选区外的行上则先把选区切成这一行（与文件管理器的习惯一致）。
+// 点在选区外的行上只作用于这一行 —— 但不改勾选状态，
+// 勾选只由 checkbox 控制。
 const menuTargets = computed(() => {
   const id = menu.value.id;
   if (!id) return [];
@@ -88,6 +89,11 @@ const menuItems = computed(() => {
     { key: "clearTags", label: t("ctx.clearTags") },
     { key: "reload", label: t("ctx.reload") },
     { key: "convert", label: t("ctx.convert") },
+    // 三个数据源入口。原来挂在工具栏的「编辑」下拉里，
+    // 但它们本质是"对当前这一首取内容"，放右键更贴合使用时机。
+    { key: "coverSource", label: t("match.imageSource") },
+    { key: "lyricsSource", label: t("match.lyricSource") },
+    { key: "tagSource", label: t("match.tagSource") },
     { key: "history", label: t("ctx.history") },
     { divider: true },
     { key: "rename", label: t("ctx.rename") },
@@ -151,7 +157,6 @@ function openSource(mode) {
   matchOpen.value = true;
 }
 
-// ---------- 工具栏的两个下拉 ----------
 // 主段直接打开目录（原来那个蓝底主按钮），下拉补上"添加文件"。
 const addItems = computed(() => [
   { key: "folder", label: t("lib.addFolder"), disabled: store.importing },
@@ -163,27 +168,6 @@ function onAddSelect(key) {
   else if (key === "files") store.importFiles();
 }
 
-// 原来并排的四个单条操作。禁用条件与原按钮保持一致 ——
-// 菜单项变灰，比点下去没反应要清楚。
-const editItems = computed(() => [
-  { key: "convert", label: t("convert.open"), disabled: !store.activeId && store.selected.length === 0 },
-  { key: "cover", label: t("match.imageSource"), disabled: !store.activeId },
-  { key: "lyrics", label: t("match.lyricSource"), disabled: !store.activeId },
-  { key: "tags", label: t("match.tagSource"), disabled: !store.activeId },
-]);
-
-function onEditSelect(key) {
-  switch (key) {
-    case "convert":
-      convertOpen.value = true;
-      break;
-    case "cover":
-    case "lyrics":
-    case "tags":
-      openSource(key);
-      break;
-  }
-}
 // savePreview 非空时显示确认条：先让用户看到"将写入几条、跳过几条"，
 // 再决定是否落盘。批量保存是少数不可撤销的操作。
 const savePreview = ref(null);
@@ -306,12 +290,14 @@ function startRowRename(id) {
 }
 
 // ---------- 右键菜单 ----------
-async function openRowMenu({ id, x, y }) {
-  // 右键作用在选区外的一行上时，先把选区切成它：否则菜单里的
-  // "删除文件"会作用到用户根本没在看的那些行上。
-  if (!store.selected.includes(id)) store.selected = [id];
-  if (store.activeId !== id) await store.activate(id);
+function openRowMenu({ id, x, y }) {
+  // 只切"当前编辑的行"，不动勾选：勾选归 checkbox。
+  // 作用范围交给 menuTargets（选区含它则整片，否则仅这一行）。
+  //
+  // 不 await activate：它会去读整份标签，等它回来菜单才弹出就没手感了。
+  // activeId 在 activate 内部是同步设的，菜单项执行时已经指向这一行。
   menu.value = { open: true, x, y, id };
+  if (store.activeId !== id) store.activate(id);
 }
 
 async function runMenuAction(key) {
@@ -335,6 +321,16 @@ async function runMenuAction(key) {
     case "convert":
       convertIds.value = ids;
       convertOpen.value = true;
+      break;
+    // 数据源入口靠 activeId 定位曲目，openRowMenu 已经先切过去了。
+    case "coverSource":
+      openSource("cover");
+      break;
+    case "lyricsSource":
+      openSource("lyrics");
+      break;
+    case "tagSource":
+      openSource("tags");
       break;
     case "history":
       await router.push("/history");
@@ -407,14 +403,6 @@ async function confirmAction() {
           </div>
 
           <div class="group">
-            <SplitMenu
-              icon="tune"
-              :label="t('lib.edit')"
-              :title="t('lib.edit')"
-              open-on-primary
-              :items="editItems"
-              @select="onEditSelect"
-            />
             <!-- 重命名保留独立按钮：它有开/关两种状态，塞进菜单就看不出来了。 -->
             <IconButton
               name="rename"
