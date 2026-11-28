@@ -176,6 +176,8 @@ export default {
     lyricsExported: "Lyrics exported to {path}",
     menuLocal: "Choose local file…",
     menuNetwork: "Search the web…",
+    actionsLocal: "Local image",
+    actionsNetwork: "Search web",
     menuFromTag: "Pick from file tags…",
     menuType: "Cover type",
     menuOpen: "Open cover",

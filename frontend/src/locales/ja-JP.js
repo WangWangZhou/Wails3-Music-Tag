@@ -176,6 +176,8 @@ export default {
     lyricsExported: "歌詞を書き出しました：{path}",
     menuLocal: "ローカルファイルを選択…",
     menuNetwork: "ネットから検索…",
+    actionsLocal: "ローカル画像",
+    actionsNetwork: "ネット検索",
     menuFromTag: "ファイル内の画像から選択…",
     menuType: "カバーの種類",
     menuOpen: "カバーを開く",

@@ -187,6 +187,31 @@ function coverTypeName(value) {
       <span v-else-if="cover?.staged" class="badge staged">{{ t("media.staged") }}</span>
     </button>
 
+    <!-- 独立页要给按钮，不能只靠右键：这里没有别的地方能看到"能做什么"。
+         标签页里的紧凑形态不显示，372px 宽的编辑栏塞不下五个按钮。 -->
+    <div v-if="!compact" class="actions">
+      <button type="button" class="button" :disabled="disabled" @click="pick">
+        {{ t("media.actionsLocal") }}
+      </button>
+      <button type="button" class="button" :disabled="disabled" @click="openPicker">
+        {{ t("media.actionsNetwork") }}
+      </button>
+      <button type="button" class="button" :disabled="!cover" @click="store.openCover()">
+        {{ t("media.menuOpen") }}
+      </button>
+      <button
+        type="button"
+        class="button"
+        :disabled="!cover"
+        @click="store.exportCover(undefined, exportName)"
+      >
+        {{ t("media.export") }}
+      </button>
+      <button type="button" class="button danger" :disabled="!cover" @click="store.removeCover()">
+        {{ t("media.remove") }}
+      </button>
+    </div>
+
     <div v-if="!compact" class="meta">
       <span v-if="cover">{{ cover.width }}×{{ cover.height }}</span>
       <span v-if="cover">{{ cover.mime }}</span>
@@ -368,6 +393,39 @@ function coverTypeName(value) {
   left: 8px;
   right: auto;
   background: var(--accent);
+}
+
+/* 独立页的按钮行：与右键菜单同一批动作，但让"能做什么"一眼可见。 */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.button {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.button.danger:hover:not(:disabled) {
+  border-color: var(--danger, #c0392b);
+  color: var(--danger, #c0392b);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .meta {

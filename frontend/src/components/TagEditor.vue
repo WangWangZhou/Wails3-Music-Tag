@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import CoverPanel from "@/components/CoverPanel.vue";
 import IconButton from "@/components/IconButton.vue";
 import LyricsPanel from "@/components/LyricsPanel.vue";
+import SplitImport from "@/components/SplitImport.vue";
 import { useLibraryStore } from "@/stores/library";
 
 const props = defineProps({
@@ -159,7 +160,7 @@ function onNumber(field, event) {
 
 // 标签页里的歌词框只做「预览 + 导入入口」：清洗、偏移、导出这些高级操作
 // 留给歌词独立页。这里一律只暂存，仍需点保存才落盘。
-const lyricMenu = ref(false);
+// 导入按钮的菜单状态收在 SplitImport 内部，这里只管三个动作。
 
 // 单行框放不下整篇歌词，取第一句有内容的行。LRC 的 [ti:]/[ar:] 元信息行
 // 和行首时间戳都要剥掉，否则预览里永远只看到「[ti:青花瓷]」。
@@ -175,7 +176,6 @@ const lyricLine = computed(() => lyricLines(store.lyrics?.text)[0] ?? "");
 const lyricTip = computed(() => lyricLines(store.lyrics?.text).slice(0, 8).join("\n"));
 
 async function importSibling() {
-  lyricMenu.value = false;
   const res = await store.importSiblingLyrics();
   if (!res?.text) return;
   // 命中的文件名要告诉用户：同名 .lrc 可能有好几个，得让人知道读的是哪个。
@@ -188,13 +188,11 @@ async function importSibling() {
 }
 
 async function importLocal() {
-  lyricMenu.value = false;
   const res = await store.importLyrics();
   if (res?.text) await store.saveLyrics(res.text);
 }
 
 function importNetwork() {
-  lyricMenu.value = false;
   emit("quick-media", "lyrics");
 }
 
@@ -383,37 +381,14 @@ function formatSize(bytes) {
             :placeholder="t('lib.lyricEmpty')"
             :title="lyricTip"
           />
-          <div class="split">
-            <button
-              type="button"
-              class="split-main"
-              :disabled="!caps.writable"
-              :title="t('lib.lyricAutoHint')"
-              @click="importSibling"
-            >
-              {{ t("lib.lyricImport") }}
-            </button>
-            <button
-              type="button"
-              class="split-toggle"
-              :disabled="!caps.writable"
-              :title="t('lib.lyricImport')"
-              @click="lyricMenu = !lyricMenu"
-            >
-              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
-                <path d="M3 4.5 6 7.5l3-3" />
-              </svg>
-            </button>
-          </div>
-          <div v-if="lyricMenu" class="menu-mask" @click="lyricMenu = false"></div>
-          <div v-if="lyricMenu" class="menu">
-            <button type="button" class="menu-item" @click="importLocal">
-              {{ t("lib.lyricImportLocal") }}
-            </button>
-            <button type="button" class="menu-item" @click="importNetwork">
-              {{ t("lib.lyricImportNetwork") }}
-            </button>
-          </div>
+          <SplitImport
+            :disabled="!caps.writable"
+            :label="t('lib.lyricImport')"
+            :title="t('lib.lyricAutoHint')"
+            @primary="importSibling"
+            @local="importLocal"
+            @network="importNetwork"
+          />
         </div>
       </div>
 
@@ -462,7 +437,7 @@ function formatSize(bytes) {
         <!-- 封面与标签是两条独立的写入路径，能力也要分别判断：
              MP4 里能改标签却写不了封面的情况是真实存在的。 -->
         <CoverPanel v-if="tab === 'cover'" :disabled="!caps.writable || !caps.coverWritable" />
-        <LyricsPanel v-else :disabled="!caps.writable" />
+        <LyricsPanel v-else :disabled="!caps.writable" @quick-media="emit('quick-media', 'lyrics')" />
       </div>
     </div>
   </aside>
@@ -675,89 +650,6 @@ function formatSize(bytes) {
 .lyric-input:focus {
   border-color: var(--border);
   box-shadow: none;
-}
-
-.split {
-  display: flex;
-  flex: none;
-}
-
-.split-main {
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-right: 0;
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12px;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.split-toggle {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  border: 1px solid var(--border-strong);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--surface);
-  color: var(--text-3);
-  cursor: pointer;
-}
-
-.split-toggle svg {
-  width: 10px;
-  height: 10px;
-}
-
-.split-main:hover:not(:disabled),
-.split-toggle:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.split-main:disabled,
-.split-toggle:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-/* 菜单罩层铺满窗口：点外面即关闭，不用逐个元素挂 handler。 */
-.menu-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-}
-
-.menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 41;
-  min-width: 132px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  box-shadow: 0 10px 24px rgba(16, 20, 28, 0.16);
-}
-
-.menu-item {
-  display: block;
-  width: 100%;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  font-size: 12px;
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.menu-item:hover {
-  background: var(--surface-2);
 }
 
 .field {

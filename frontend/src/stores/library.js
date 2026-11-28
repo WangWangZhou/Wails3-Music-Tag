@@ -848,6 +848,7 @@ export const useLibraryStore = defineStore("library", {
 
     // notice 允许调用方换一条更具体的提示（例如"已导入同目录歌词 xxx"），
     // 否则同一个动作会连着弹两条 toast。
+    // 传 false 表示静默：歌词页边打边暂存，每 600ms 弹一次提示比按钮还吵。
     async saveLyrics(text, id = this.activeId, notice = null) {
       if (!id) return;
       try {
@@ -856,7 +857,9 @@ export const useLibraryStore = defineStore("library", {
         this.applyStage(res);
         this.lyrics = res?.lyrics ?? { text, timed: /\d+:\d+/.test(text), staged: true };
         this.lyricsFor = id;
-        this.notice = notice ?? { key: "media.lyricsStaged", params: {} };
+        if (notice !== false) {
+          this.notice = notice ?? { key: "media.lyricsStaged", params: {} };
+        }
       } catch (err) {
         this.error = describeError(err);
       }

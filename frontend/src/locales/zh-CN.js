@@ -176,6 +176,8 @@ export default {
     lyricsExported: "歌词已导出到 {path}",
     menuLocal: "选择本地文件…",
     menuNetwork: "从网络搜索…",
+    actionsLocal: "本地图片",
+    actionsNetwork: "网络搜图",
     menuFromTag: "从文件标签中选择…",
     menuType: "封面类型",
     menuOpen: "打开封面",

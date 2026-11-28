@@ -1,12 +1,16 @@
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+import SplitImport from "@/components/SplitImport.vue";
 import { useLibraryStore } from "@/stores/library";
 
-defineProps({
+const props = defineProps({
   disabled: { type: Boolean, default: false },
 });
+
+// 网络导入要打开匹配面板，这个能力在 LibraryView 手里，逐层往上抛。
+const emit = defineEmits(["quick-media"]);
 
 const { t } = useI18n();
 const store = useLibraryStore();
@@ -24,14 +28,58 @@ const ops = reactive({
 const lyrics = computed(() => store.lyrics);
 const loading = computed(() => store.lyricsLoading);
 
+// ---------- 自动暂存 ----------
+// 导入、清洗、偏移、手改一律只写内存暂存区（SetLyrics），仍要在主界面点保存才落盘。
+// 不设「暂存歌词」按钮：它反而让人以为不点就不生效。
+let saveTimer = null;
+
+function clearSaveTimer() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+}
+
+// 与 store 里已有的内容一致就跳过：回填、清洗后重复调一次后端没有意义。
+async function flushSave(id = store.activeId) {
+  clearSaveTimer();
+  if (props.disabled) return;
+  if (text.value === (store.lyrics?.text ?? "")) return;
+  await store.saveLyrics(text.value, id, false);
+}
+
+// 输入停 600ms 才落暂存：逐字打会连续发 IPC，长歌词时传输量也不小。
+watch(text, () => {
+  if (props.disabled) return;
+  // 回填、导入后内容与后端一致，不需要再存一次。
+  if (text.value === (store.lyrics?.text ?? "")) return;
+  clearSaveTimer();
+  saveTimer = setTimeout(() => flushSave(), 600);
+});
+
+// 换歌前把上一首没落暂存的编辑写回去。此时 activeId 已经变了，
+// 必须显式传旧 id，否则会把上一首的内容写进新歌。
 watch(
-  () => store.lyrics,
-  (value) => {
-    // 只在歌词对象整体替换时回填，避免用户输入过程中被覆盖。
-    text.value = value?.text ?? "";
+  () => store.activeId,
+  (id, oldId) => {
+    if (!oldId || props.disabled) return;
+    if (text.value === (store.lyrics?.text ?? "")) return;
+    store.saveLyrics(text.value, oldId, false);
+  }
+);
+
+// 只在换歌时回填。自动暂存会让 store.lyrics 频繁变化，
+// 跟着每次变化回填会把用户正在输入的内容盖成保存前的快照。
+watch(
+  () => store.lyricsFor,
+  () => {
+    clearSaveTimer();
+    text.value = store.lyrics?.text ?? "";
   },
   { immediate: true }
 );
+
+onBeforeUnmount(() => flushSave());
 
 const timed = computed(() => /\d+:\d+/.test(text.value));
 const exportEncodings = [
@@ -42,8 +90,7 @@ const exportEncodings = [
 ];
 const exportEncoding = ref("utf-8");
 
-const dirty = computed(() => (text.value ?? "") !== (lyrics.value?.text ?? ""));
-
+// 清洗与偏移的结果要立刻落暂存，不能等防抖：用户下一步可能就是去点保存。
 async function runClean() {
   const picked = Object.entries(ops)
     .filter(([, on]) => on)
@@ -60,6 +107,7 @@ async function runClean() {
   if (res.emptyGone) parts.push(`删除空行 ${res.emptyGone}`);
   if (res.headerGone) parts.push(`删除头部标签 ${res.headerGone}`);
   lastReport.value = parts.join("，") || "内容未变化";
+  await flushSave();
 }
 
 async function runOffset() {
@@ -69,15 +117,27 @@ async function runOffset() {
   if (!res) return;
   text.value = res.text ?? "";
   lastReport.value = res.clamped ? `已偏移，${res.clamped} 行被钳到 0 秒` : "已偏移";
+  await flushSave();
 }
 
-async function save() {
-  await store.saveLyrics(text.value);
+// 主段：自动吃同目录同名 .lrc。导入本身只读文件，仍要显式落一次暂存。
+async function importSibling() {
+  const res = await store.importSiblingLyrics();
+  if (!res?.text) return;
+  text.value = res.text;
+  // importSiblingLyrics 只把文本塞进 store.lyrics，没走后端暂存，
+  // 所以这里必须直接用 saveLyrics，不能靠 flushSave 的"内容一致就跳过"。
+  await store.saveLyrics(res.text, undefined, false);
+  const name = res.path ? res.path.split(/[\\/]/).pop() : "";
+  lastReport.value = name ? `已导入同目录歌词：${name}` : "已导入同目录歌词";
 }
 
 async function importFile() {
   const res = await store.importLyrics();
-  if (res) lastReport.value = `已导入，识别编码：${res.encoding}`;
+  if (!res) return;
+  text.value = res.text ?? "";
+  await store.saveLyrics(text.value, undefined, false);
+  lastReport.value = `已导入，识别编码：${res.encoding}`;
 }
 
 function exportFile(encoding) {
@@ -103,13 +163,20 @@ function exportFile(encoding) {
       v-model="text"
       class="editor-area"
       spellcheck="false"
+      :disabled="disabled"
       :placeholder="t('lyrics.placeholder')"
+      @blur="flushSave()"
     ></textarea>
 
     <div class="row">
-      <button class="button" :disabled="disabled || loading" @click="importFile">
-        {{ t("lyrics.import") }}
-      </button>
+      <SplitImport
+        :disabled="disabled || loading"
+        :label="t('lyrics.import')"
+        :title="t('lib.lyricAutoHint')"
+        @primary="importSibling"
+        @local="importFile"
+        @network="emit('quick-media')"
+      />
       <button class="button" :disabled="loading || !text" @click="exportFile(exportEncoding)">
         {{ t("lyrics.export") }}
       </button>
@@ -126,23 +193,23 @@ function exportFile(encoding) {
         <label><input v-model="ops.dropHeader" type="checkbox" />{{ t("lyrics.opDropHeader") }}</label>
         <label><input v-model="ops.stripTime" type="checkbox" />{{ t("lyrics.opStripTime") }}</label>
       </div>
+      <!-- 清洗与偏移是两件事，各占一行：放在一起时长按钮和输入框会互相挤压。 -->
       <div class="row">
-        <button class="button" :disabled="!text" @click="runClean">{{ t("lyrics.applyClean") }}</button>
+        <button class="button" :disabled="disabled || !text" @click="runClean">
+          {{ t("lyrics.applyClean") }}
+        </button>
+      </div>
+      <div class="row">
         <div class="offset">
           <input v-model.number="offsetMs" class="input mono" type="number" step="100" />
           <span class="unit">ms</span>
-          <button class="button" :disabled="!text" @click="runOffset">{{ t("lyrics.applyOffset") }}</button>
+          <button class="button" :disabled="disabled || !text" @click="runOffset">
+            {{ t("lyrics.applyOffset") }}
+          </button>
         </div>
       </div>
       <p v-if="lastReport" class="report">{{ lastReport }}</p>
     </section>
-
-    <div class="footer">
-      <span class="hint">{{ t("lyrics.writeHint") }}</span>
-      <button class="button button-primary" :disabled="disabled || !dirty" @click="save">
-        {{ t("lyrics.write") }}
-      </button>
-    </div>
   </div>
 </template>
 
@@ -201,6 +268,12 @@ function exportFile(encoding) {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.editor-area:disabled {
+  color: var(--text-3);
+  background: var(--surface-2);
+  cursor: default;
 }
 
 .row {
@@ -273,20 +346,6 @@ function exportFile(encoding) {
   color: var(--text-2);
 }
 
-.footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
-}
-
-.hint {
-  font-size: 11px;
-  color: var(--text-3);
-}
-
 .button {
   padding: 6px 10px;
   border-radius: var(--radius-sm);
@@ -299,18 +358,6 @@ function exportFile(encoding) {
 .button:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
-}
-
-.button-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-.button-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: #fff;
 }
 
 .button:disabled {
