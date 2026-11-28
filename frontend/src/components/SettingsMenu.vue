@@ -143,7 +143,18 @@ onBeforeUnmount(() => {
         >
           {{ t("menu.settings") }}
         </button>
-        <p class="about">{{ t("menu.about", { version }) }}</p>
+        <!-- 版本号跟着入口一起显示：它原先只是底部一行静态文字，
+             现在既当入口又保留"一眼看到版本"的作用。 -->
+        <button
+          type="button"
+          class="item"
+          role="menuitem"
+          :class="{ active: route.path === '/about' }"
+          @click="go('/about')"
+        >
+          <span>{{ t("menu.about") }}</span>
+          <span v-if="version" class="ver mono">{{ version }}</span>
+        </button>
       </div>
     </Teleport>
   </div>
@@ -250,9 +261,12 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 
-.about {
-  margin: 4px 9px 3px;
+.ver {
   font-size: 11px;
   color: var(--text-3);
+}
+
+.mono {
+  font-family: "Cascadia Mono", "Consolas", monospace;
 }
 </style>
