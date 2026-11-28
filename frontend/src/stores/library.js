@@ -73,10 +73,16 @@ export const useLibraryStore = defineStore("library", {
     // 封面与歌词按需加载：列表不携带，只有展开编辑面板时才拉取。
     // Token 用来丢弃过期响应：标签页选中即读，连续上下键会并发多次请求，
     // 先发后到的结果会把当前这首歌的封面/歌词盖成上一首的。
+    //
+    // coverFor / lyricsFor 记录"手上这份数据属于哪一首"。切歌时不清空旧内容
+    // （清空会让封面方框先塌成占位再变回图片，连按方向键整块区域持续闪烁），
+    // 改由这两个字段判断要不要重读，正确性不依赖清空动作。
     cover: null,
+    coverFor: "",
     coverLoading: false,
     coverToken: 0,
     lyrics: null,
+    lyricsFor: "",
     lyricsLoading: false,
     lyricsToken: 0,
   }),
@@ -287,7 +293,6 @@ export const useLibraryStore = defineStore("library", {
         if (token !== this.detailToken) return;
         this.detail = detail;
         this.mergeRow(detail?.track);
-        await this.refreshStats();
       } catch (err) {
         if (token !== this.detailToken) return;
         this.detail = null;
@@ -295,6 +300,9 @@ export const useLibraryStore = defineStore("library", {
       } finally {
         if (token === this.detailToken) this.detailLoading = false;
       }
+      // 统计只喂顶栏那几个数字，和编辑卡片无关。放在 loading 结束之后跑，
+      // 否则切一首歌要等 GetTrack + GetStats 两次往返，卡片会一直停在"处理中"。
+      if (token === this.detailToken) this.refreshStats();
     },
 
     // mergeRow 只更新变化的那一行，避免整页重取造成滚动位置跳动。
@@ -710,10 +718,13 @@ export const useLibraryStore = defineStore("library", {
         const data = await MediaService.GetCover(id);
         if (token !== this.coverToken) return;
         this.cover = data;
+        this.coverFor = id;
       } catch {
         // 没有封面是常态，不该在界面上报错。
         if (token !== this.coverToken) return;
         this.cover = null;
+        // 这一首确认没有封面也要记下，否则每次切页都会再读一遍文件。
+        this.coverFor = id;
       } finally {
         if (token === this.coverToken) this.coverLoading = false;
       }
@@ -729,6 +740,7 @@ export const useLibraryStore = defineStore("library", {
         const res = await MediaService.SetCoverFromFile(id, path);
         this.applyStage(res, { pictures: res?.cover ? [pictureOf(res.cover)] : [] });
         if (res?.cover) this.cover = res.cover;
+        this.coverFor = id;
         this.notice = { key: "media.coverStaged", params: {} };
       } catch (err) {
         this.error = describeError(err);
@@ -743,6 +755,7 @@ export const useLibraryStore = defineStore("library", {
         const res = await MediaService.RemoveCover(id);
         this.applyStage(res, { pictures: [] });
         this.cover = null;
+        this.coverFor = id;
         this.notice = { key: "media.coverStaged", params: {} };
       } catch (err) {
         this.error = describeError(err);
@@ -769,6 +782,7 @@ export const useLibraryStore = defineStore("library", {
         const res = await MediaService.SetCoverType(id, picType);
         this.applyStage(res, { pictures: res?.cover ? [pictureOf(res.cover)] : [] });
         if (res?.cover) this.cover = res.cover;
+        this.coverFor = id;
         this.notice = { key: "media.coverStaged", params: {} };
       } catch (err) {
         this.error = describeError(err);
@@ -806,9 +820,12 @@ export const useLibraryStore = defineStore("library", {
         const data = await MediaService.GetLyrics(id);
         if (token !== this.lyricsToken) return;
         this.lyrics = data;
+        this.lyricsFor = id;
       } catch {
         if (token !== this.lyricsToken) return;
         this.lyrics = { text: "", timed: false, source: "" };
+        // 无歌词同样是"这一首已经读过了"，记下来避免重复读盘。
+        this.lyricsFor = id;
       } finally {
         if (token === this.lyricsToken) this.lyricsLoading = false;
       }
@@ -838,6 +855,7 @@ export const useLibraryStore = defineStore("library", {
         const res = await MediaService.SetLyrics(id, text);
         this.applyStage(res);
         this.lyrics = res?.lyrics ?? { text, timed: /\d+:\d+/.test(text), staged: true };
+        this.lyricsFor = id;
         this.notice = notice ?? { key: "media.lyricsStaged", params: {} };
       } catch (err) {
         this.error = describeError(err);
@@ -852,6 +870,7 @@ export const useLibraryStore = defineStore("library", {
         if (!path) return null;
         const res = await MediaService.ImportLyricsFile(id, path);
         this.lyrics = res;
+        this.lyricsFor = id;
         return res;
       } catch (err) {
         this.error = describeError(err);
@@ -866,6 +885,7 @@ export const useLibraryStore = defineStore("library", {
       try {
         const res = await MediaService.ImportSiblingLyrics(id);
         this.lyrics = res;
+        this.lyricsFor = id;
         return res;
       } catch (err) {
         this.error = describeError(err);

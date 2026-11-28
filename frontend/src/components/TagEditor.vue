@@ -96,16 +96,20 @@ watch(
   { immediate: true, deep: false }
 );
 
-// 换歌时先清掉上一首的封面与歌词，否则会短暂显示错的内容。
-// 读取本身延迟一点：方向键连续掠过时每首都读一张图会明显拖慢列表，
-// 停下来才真正去读，掠过的不读。
+// 换歌时不再清空上一首的封面与歌词。
+// 清空会让 140px 的封面方框先塌成「无封面」占位、90ms 后再变回图片，
+// 连按方向键时这块区域持续闪；现在由 store 的 coverFor / lyricsFor
+// 记录"手上这份数据属于哪一首"，要不要重读由它们判断，正确性不依赖清空。
+const formEl = ref(null);
+const panelEl = ref(null);
 let mediaTimer = null;
 
 watch(
   () => props.detail?.track?.id,
   (id) => {
-    store.cover = null;
-    store.lyrics = null;
+    // 新的一首从顶部看起，否则会停在上一首的滚动位置。
+    if (formEl.value) formEl.value.scrollTop = 0;
+    if (panelEl.value) panelEl.value.scrollTop = 0;
     if (mediaTimer) clearTimeout(mediaTimer);
     if (!id) return;
     mediaTimer = setTimeout(() => {
@@ -128,8 +132,8 @@ onBeforeUnmount(() => {
 });
 
 function ensureMedia(id) {
-  if (!store.cover) store.loadCover(id);
-  if (!store.lyrics) store.loadLyrics(id);
+  if (store.coverFor !== id) store.loadCover(id);
+  if (store.lyricsFor !== id) store.loadLyrics(id);
 }
 
 const track = computed(() => props.detail?.track ?? null);
@@ -201,7 +205,7 @@ function formatSize(bytes) {
 </script>
 
 <template>
-  <aside class="editor" :class="{ dragging }">
+  <aside class="editor" :class="{ dragging, loading: loading && Boolean(track) }">
     <header class="head">
       <div class="head-left">
         <button
@@ -240,18 +244,22 @@ function formatSize(bytes) {
       </div>
     </header>
 
-    <div v-if="!track && !loading" class="placeholder">
-      <div class="placeholder-mark">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-          <path d="M19 6v12.5a3.5 3.5 0 1 1-3-3.4V6l8-1.6V15" />
-          <circle cx="12" cy="21" r="3.4" />
-        </svg>
-      </div>
-      <p>{{ t("lib.editorEmpty") }}</p>
-    </div>
-
-    <div v-else-if="loading" class="placeholder">
-      <p class="muted">{{ t("footer.busy") }}…</p>
+    <!-- 只在"还没有任何曲目"时出占位。切歌期间保留上一首的完整结构：
+         用 v-if 卸载重建会让 tabs 与整张表单塌缩再展开，连按方向键就是连续闪烁，
+         还会顺手把滚动位置清零。加载反馈改由头部那条 2px 进度条承担。 -->
+    <div v-if="!track" class="placeholder">
+      <template v-if="loading">
+        <p class="muted">{{ t("footer.busy") }}…</p>
+      </template>
+      <template v-else>
+        <div class="placeholder-mark">
+          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M19 6v12.5a3.5 3.5 0 1 1-3-3.4V6l8-1.6V15" />
+            <circle cx="12" cy="21" r="3.4" />
+          </svg>
+        </div>
+        <p>{{ t("lib.editorEmpty") }}</p>
+      </template>
     </div>
 
     <div v-else class="body">
@@ -267,7 +275,7 @@ function formatSize(bytes) {
         </button>
       </nav>
 
-      <div v-if="tab === 'tag'" class="form">
+      <div v-if="tab === 'tag'" ref="formEl" class="form">
       <div v-if="!caps.writable" class="readonly-note">
         <strong>{{ t("lib.readonly") }}</strong>
         <span>{{ caps.reason }}</span>
@@ -449,7 +457,7 @@ function formatSize(bytes) {
       </div>
       </div>
 
-      <div v-else class="panel">
+      <div v-else ref="panelEl" class="panel">
         <!-- 封面与标签是两条独立的写入路径，能力也要分别判断：
              MP4 里能改标签却写不了封面的情况是真实存在的。 -->
         <CoverPanel v-if="tab === 'cover'" :disabled="!caps.writable || !caps.coverWritable" />
@@ -472,6 +480,7 @@ function formatSize(bytes) {
 }
 
 .head {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -479,6 +488,42 @@ function formatSize(bytes) {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
   flex: none;
+}
+
+/* 切歌时的加载反馈：一条 2px 的滑动光带贴在头部下沿。
+   绝对定位，不占高度，换内容前后布局完全不变——这正是它取代
+   「整块 body 换成居中提示」的原因。 */
+.editor.loading .head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  animation: head-progress 0.9s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes head-progress {
+  from {
+    background-position: -45% 0;
+  }
+  to {
+    background-position: 145% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editor.loading .head::after {
+    animation: none;
+    /* 不做位移动画时改成整条常亮，否则 45% 宽的渐变看起来像没画完。 */
+    background: var(--accent);
+    background-size: 100% 100%;
+    opacity: 0.45;
+  }
 }
 
 .head-left {
@@ -591,6 +636,10 @@ function formatSize(bytes) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 滚动条出现/消失会让内容宽度跳 10px，切歌时 warnings、只读提示、
+     封面信息行一变高度就可能跨过"刚好溢出"这条线，整张表单横向抽一下。
+     预留槽位后可用宽度恒定。 */
+  scrollbar-gutter: stable;
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -635,6 +684,8 @@ function formatSize(bytes) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 与 .form 同理：封面/歌词页内容高度随曲目变化，槽位固定才不横向抽动。 */
+  scrollbar-gutter: stable;
   padding: 14px;
   display: flex;
   flex-direction: column;
